@@ -73,6 +73,11 @@ const Bridged = {
       if (r && r.catch) r.catch((e) => console.warn('Storage: bridge.storage.set не удался', e));
     } catch (e) { console.warn('Storage: bridge.storage.set не удался', e); }
   },
+  // Отправить накопленное Bridge площадке сразу (bridge.storage.flush; в его очереди — после нашей set).
+  push() {
+    const st = bridgeStorage();
+    try { if (st && typeof st.flush === 'function') { const r = st.flush(); if (r && r.catch) r.catch(() => {}); } } catch (e) { /* нет */ }
+  },
   async preload(paths) {
     const st = bridgeStorage();
     if (!st) return false;
@@ -85,8 +90,12 @@ const Bridged = {
       Bridged.cache.set(p, typeof v === 'string' ? v : JSON.stringify(v));
     });
     if (typeof document !== 'undefined') {
-      document.addEventListener('visibilitychange', () => { if (document.hidden) Bridged.flush(); });
-      window.addEventListener('pagehide', () => Bridged.flush());
+      // Сессия 65: Bridge 2.5.3 копит записи 5 с и сам сбрасывает их при скрытии — но его обработчики поставлены раньше
+      // наших (initialize до игры), и запись, сделанная здесь, ждала бы следующих 5 с (закрытие вкладки — только
+      // резервная копия Bridge). Поэтому после своей записи просим Bridge отправить всё сразу: storage.flush().
+      const now = () => { Bridged.flush(); Bridged.push(); };
+      document.addEventListener('visibilitychange', () => { if (document.hidden) now(); });
+      window.addEventListener('pagehide', now);
     }
     return true;
   },

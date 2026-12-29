@@ -64,7 +64,10 @@ export const YSDK = {
   _lb_cache: new Map(), _lb_pending: new Set(), _auth_requested: false, _resubmit_after_cloud: false,
   // Сессия 64: что умеет площадка (связка отдаёт B.caps при init; у Яндекса caps нет — всё есть). leaderboards — кнопка
   // лидеров в меню, auth — вход в лидерах, review — оценка игры (настройки, авто на уровнях 11–15).
-  caps: { leaderboards: true, auth: true, review: true },
+  // Сессия 65: в сборке Bridge по умолчанию — ничего: если Bridge не поднялся (нет файла, initialize отклонён), caps от
+  // связки не приходят, и кнопка лидеров вела к пустой таблице с текстом «Таблица лидеров — в Яндекс Играх».
+  // rewarded (сессия 65) — награда за рекламу на площадке (Bridge: advertisement.isRewardedSupported).
+  caps: { leaderboards: !IS_BRIDGE, auth: !IS_BRIDGE, review: !IS_BRIDGE, rewarded: !IS_BRIDGE },
 
   init() {
     const Y = YSDK;
@@ -117,7 +120,7 @@ export const YSDK = {
     const reason = str(d.reason ?? '').trim().toLowerCase();
     return reason !== '' ? reason : 'unknown';
   },
-  is_rewarded_available() { return YSDK.is_available; },
+  is_rewarded_available() { return YSDK.is_available && YSDK.caps.rewarded !== false; },
   show_interstitial(on_done) {
     const Y = YSDK;
     if (!Y.is_available || Y._ad_kind !== Y.AD_NONE || Y.interstitial_wait_reason() !== '') { Tree.call_deferred(on_done); return; }

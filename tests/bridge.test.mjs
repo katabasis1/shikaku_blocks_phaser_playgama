@@ -42,6 +42,7 @@ const init = q.find((e) => e[0] === 'init');
 check(init && init[1].lang === 'de' && init[1].device === 'mobile', 'init: язык и устройство от Bridge');
 check(G.caps && G.caps.leaderboards === false && G.caps.auth === false && G.caps.review === false && G.caps.platform === 'playgama',
   'caps: без лидеров, входа и оценки; площадка playgama ' + JSON.stringify(G.caps));
+check(G.caps.rewarded === true, 'caps: награда за рекламу есть, раз Bridge её умеет');
 check(names(q).includes('auth') && q.find((e) => e[0] === 'cloud') && JSON.stringify(q.find((e) => e[0] === 'cloud')[1]) === '{}', 'auth и пустое cloud сразу');
 
 G.loadingReady();
@@ -92,6 +93,13 @@ const lb = q.find((e) => e[0] === 'lb');
 check(fb.log.some((x) => x[0] === 'setScore' && x[1] === 'score' && x[2] === 42) && q.some((e) => e[0] === 'score_set'), 'setScore уходит в Bridge');
 check(lb && lb[1].userRank === 1 && lb[1].entries.length === 2 && lb[1].entries[0].id === 'me', 'getEntries: по месту, моё место ' + JSON.stringify(lb && lb[1]));
 
+// Площадка без награды за рекламу (как mock Bridge на localhost) — caps.rewarded = false (сессия 65).
+delete globalThis.GodotYSDK;
+fb = fakeBridge({ rewarded: false });
+installBridgeGlue();
+globalThis.GodotYSDK.init(); globalThis.GodotYSDK.poll();
+check(globalThis.GodotYSDK.caps.rewarded === false, 'без rewarded на площадке: caps.rewarded = false');
+
 // --- Сохранения через bridge.storage ---
 delete globalThis.GodotYSDK;
 fb = fakeBridge({ store: { 'shikaku_blocks/user://save.cfg': JSON.stringify(saved) } });
@@ -108,6 +116,8 @@ check(sets.length === 1 && JSON.parse(fb.store['shikaku_blocks/user://save.cfg']
 Storage.save('user://settings.cfg', { music: false });
 document.hidden = true; (docL.visibilitychange || []).forEach((f) => f());
 check(fb.log.filter((x) => x[0] === 'storage.set').length === 2 && fb.store['shikaku_blocks/user://settings.cfg'], 'скрытие вкладки: запись сразу');
+const iSet = fb.log.map((x) => x[0]).lastIndexOf('storage.set'), iFlush = fb.log.map((x) => x[0]).lastIndexOf('storage.flush');
+check(iFlush > iSet, 'скрытие вкладки: после записи — bridge.storage.flush() (Bridge не ждёт своих 5 с)');
 Storage.remove('user://settings.cfg');
 check(!('shikaku_blocks/user://settings.cfg' in fb.store) && Storage.load('user://settings.cfg') === null, 'remove: из Bridge и кэша');
 check(lsMem.size === 0, 'localStorage не тронут');
@@ -124,6 +134,17 @@ check(YSDK.interstitial_wait_reason() === 'level', 'межстраничная: 
 GameState.level = 10;
 check(YSDK.session_play_ms() === 0 && YSDK.interstitial_wait_reason() === '', 'межстраничная: без своих пауз (первая сразу, интервал — у Bridge)');
 check(YSDK.revive_max() === 1, 'продолжение за рекламу — одно');
+// Сессия 65: Bridge не поднялся (caps от связки не пришли) — лидеров, входа и оценки нет; про Яндекс Игры — ни слова.
+check(!YSDK.caps.leaderboards && !YSDK.caps.auth && !YSDK.caps.review && !YSDK.leaderboards_shown(),
+  'caps по умолчанию в сборке Bridge — всё выключено ' + JSON.stringify(YSDK.caps));
+YSDK.is_available = true; YSDK.caps.rewarded = false;
+check(!YSDK.is_rewarded_available(), 'нет награды на площадке -> is_rewarded_available() false (подсказки без рекламы)');
+YSDK.caps.rewarded = true;
+check(YSDK.is_rewarded_available(), 'награда есть -> is_rewarded_available() true');
+YSDK.is_available = false; YSDK.caps.rewarded = false;
+const { LeaderboardData } = await import('../src/scripts/leaderboard_data.js');
+const noSdk = LeaderboardData.status_text({ error: LeaderboardData.ERROR_NO_SDK }, false, [], false);
+check(noSdk !== '' && !/Яндекс/.test(noSdk), 'лидеры без SDK: без упоминания Яндекс Игр — ' + noSdk);
 
 console.log(`bridge: ${ok} ok, ${bad} fail`);
 process.exit(bad ? 1 : 0);

@@ -4,8 +4,12 @@
 сердца, подсказки, задача дня, лидеры, 8 языков. Перенесена с Godot «один в один» в декабре 2026 ради веса и скорости
 загрузки. Godot-версия больше не поддерживается (docs/GODOT_LEGACY.txt).
 
-Репозиторий: github.com/katabasis1/shikaku_blocks_phaser (ветка main). Рабочая копия и всё остальное — Pod «шикаку»
-(с 27.12, сессия 43 — id vlt_iNDjfxK3f93iIT; прежние vlt_CvSgrwomuZegQR и vlt_se8GjQoXgC4Wc5 недоступны), каталог phaser_port/. GitHub
+Две сборки из одного кода (с сессии 64, 29.12): Яндекс Игры (как было) и Playgama и другие площадки через Playgama
+Bridge (bun tools/build.mjs --platform bridge; platform/bridge/README.txt, раздел «СБОРКА ДЛЯ PLAYGAMA» ниже).
+Репозитории: github.com/katabasis1/shikaku_blocks_phaser (Яндекс, ветка main) и github.com/katabasis1/
+shikaku_blocks_phaser_playgama (с 29.12, сессия 65: тот же код + сборка Bridge; база патчей с сессии 65). Рабочая копия
+и всё остальное — Pod «шикаку» (с 29.12, сессия 65 — id vlt_vomozKPWB13LVo; прежние vlt_iNDjfxK3f93iIT,
+vlt_CvSgrwomuZegQR, vlt_se8GjQoXgC4Wc5 недоступны), каталог phaser_port/. GitHub
 отстаёт от Pod, пока пользователь не применит патч (HANDOFF.txt). Pod бывает новым и пустым — тогда он поднимается
 из GitHub за пару минут: HANDOFF.txt, «Новый пустой Pod».
 
@@ -32,19 +36,36 @@
 - src/scripts/, src/scenes_data/, src/shaders/ — игра (имена = имена .gd/.tscn/.gdshader Godot); src/i18n/ — переводы
                           (ключ = русский текст).  src/ — ИСТОЧНИК ПРАВДЫ, конвертеры из Godot не перезапускать.
 - public/               — index.html (экран загрузки, Яндекс SDK, ошибки на 8 языках) и assets/ (атлас, шрифты, звук).
-- tests/*.test.mjs      — 33 теста на node.  tools/ — сборка (build.mjs), smoke_boot, патч, окружение, промо, снимки,
-                          оплата в браузере на поддельном SDK (pay_e2e.mjs + fake_ysdk.js).
+- tests/*.test.mjs      — 42 теста на node.  tools/ — сборка (build.mjs), smoke_boot, патч, окружение, промо, снимки,
+                          оплата в браузере на поддельном SDK (pay_e2e.mjs + fake_ysdk.js), сборка Bridge с настоящим
+                          Playgama Bridge в Chromium (bridge_e2e.mjs; поддельный Bridge — fake_bridge.js).
+- platform/bridge/      — playgama-bridge.js 2.5.3 (без изменений, LGPL-3.0) и playgama-bridge-config.json — кладутся
+                          в архив Playgama рядом с index.html; README.txt — что сборщик меняет в index.html.
 - art/icons/            — значки порта, которых нет в Godot (no_ads, globe + globe.svg, chevron; исходник нейросети —
                           raw/): tools/make_port_icons.py -> атлас (tools/build_assets.py). Остальные иконки — из Godot.
 - qa/                   — снимки для проверки глазами (в GitHub не идут).
 
 POD ВНЕ phaser_port/
-- release/   — архивы для консоли Яндекс Игр (последний — с самой поздней датой/темой в имени, см. HANDOFF).
-- patches/   — патчи «Pod -> GitHub» (git apply в клоне shikaku_blocks_phaser; последний — накопительный).
+- release/   — архивы для консоли Яндекс Игр (shikaku_blocks_phaser_<дата>_<что>.zip) и для Playgama
+               (shikaku_blocks_phaser_playgama_<дата>_<что>.zip); последний — с самой поздней датой, см. HANDOFF.
+- patches/   — патчи «Pod -> GitHub» (git apply в клоне репозитория из имени патча; последний — накопительный).
 - source/    — снимки GitHub: shikaku_blocks-main.zip (Godot, нужен тестам и промо), shikaku_blocks_phaser-main_*.zip
-               (база для патча).
+               (база для патча; с сессии 65 — ..._playgama.zip, снимок shikaku_blocks_phaser_playgama).
 - vendor/    — Phaser 4.2.1, eventemitter3, headless Chromium (сети нет — только отсюда).
 - godot_locale/ — de.po, it.po (переводы de/it в формате Godot, для истории; в игре — src/i18n/).
 
-ЯЗЫКИ: ru, en, tr, es, pt, fr, de, it. Язык берётся из Яндекс SDK; игрок может выбрать вручную в настройках и паузе
-(запоминается на устройстве и важнее SDK). Новые языки — tools/i18n_*.py как образец (PLAN.txt, 21.6).
+ЯЗЫКИ: ru, en, tr, es, pt, fr, de, it. Язык берётся из Яндекс SDK (в сборке Bridge — bridge.platform.language; языка
+нет среди 8 — английский); игрок может выбрать вручную в настройках и паузе (запоминается на устройстве и важнее SDK).
+Новые языки — tools/i18n_*.py как образец (PLAN.txt, 21.6).
+
+СБОРКА ДЛЯ PLAYGAMA (сессии 64–65; отличия — шапка src/core/platform.js)
+- Код один, площадку выбирает сборщик: __PLATFORM__ = 'bridge' -> src/autoload/bridge_glue.js вместо ysdk_glue.js
+  (тот же интерфейс window.GodotYSDK), index.html без sdk.js Яндекса и Метрики (Bridge — первый скрипт, game.js — после
+  bridge.initialize; Bridge не поднялся — игра всё равно стартует, сохранения в localStorage).
+- Требования Playgama (wiki.playgama.com, game-requirements): сохранения только через bridge.storage (одно чтение при
+  запуске, запись копится, при скрытии вкладки — storage.flush()); game_ready, gameplay_started/stopped; пауза и звук
+  площадки; Esc ничего не делает; своих таймеров межстраничной нет (паузу держит Bridge, конфиг); «продолжить» за
+  рекламу — раз за попытку; магазина и оценки нет; лидеры и вход — только если площадка их умеет; награда за рекламу
+  — только если площадка её умеет (иначе подсказки без рекламы, как в Яндекс-сборке без SDK); про Яндекс — ни слова.
+- Проверки: tests/bridge.test.mjs (поддельный Bridge, 38), smoke_boot на dist_bridge, tools/bridge_e2e.mjs (настоящий
+  Bridge 2.5.3 в Chromium, 37). Команды — HANDOFF.txt, «Частые операции».

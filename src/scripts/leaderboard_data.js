@@ -1,5 +1,8 @@
 // Перенос scripts/leaderboard_data.gd. Строки экрана лидеров из ответа YSDK.request_leaderboard (без SDK и узлов).
 // Ответ: {entries:[{rank,score,name,id}], userRank} или {error}. Строка: {rank,name,score,me,gap}.
+// Сессия 65: в сборке Bridge (core/platform.js) про Яндекс Игры не пишем — «нет SDK» = «Не удалось загрузить».
+import { IS_BRIDGE } from '../core/platform.js';
+
 export const LeaderboardData = {
   MAX_NAME: 16,
   MAX_ROWS: 14,
@@ -75,7 +78,7 @@ export const LeaderboardData = {
   my_rank(list) { for (const row of list) if (row.me) return row.rank | 0; return 0; },
   status_text(data, authorized, list, daily) {
     if ('error' in data) {
-      if (String(data.error) === LeaderboardData.ERROR_NO_SDK) return 'Таблица лидеров — в Яндекс Играх';
+      if (String(data.error) === LeaderboardData.ERROR_NO_SDK && !IS_BRIDGE) return 'Таблица лидеров — в Яндекс Играх';
       return 'Не удалось загрузить. Проверьте интернет';
     }
     if (!authorized) return 'Войдите, чтобы попасть в таблицу';

@@ -1,4 +1,4 @@
-HANDOFF — КАК РАБОТАТЬ НАД «БЛОКИ ПО ЧИСЛАМ» (Phaser). ЧИТАТЬ ПЕРВЫМ. Обновлено 29.12.2026, сессия 63.
+HANDOFF — КАК РАБОТАТЬ НАД «БЛОКИ ПО ЧИСЛАМ» (Phaser). ЧИТАТЬ ПЕРВЫМ. Обновлено 29.12.2026, сессия 65.
 =======================================================================================================
 Это короткая инструкция. Что за проект и где какие файлы — README.txt. Что делать дальше — PLAN.txt.
 Ход работы по шагам (все сессии 0–43) — docs/log/PORT_JOURNAL.txt: новые записи — В КОНЕЦ ТОГО ФАЙЛА, не сюда.
@@ -23,7 +23,7 @@ HANDOFF — КАК РАБОТАТЬ НАД «БЛОКИ ПО ЧИСЛАМ» (Pha
 
 ОКРУЖЕНИЕ ЗА 1 МИНУТУ (после пересоздания Компьютера /tmp пуст)
    bash /files/pod/phaser_port/tools/setup_env.sh          # vendor, Godot src, Chromium, /tmp/w;  --no-chrome — без Chromium
-   cd /tmp/w && for f in tests/*.test.mjs; do node $f | tail -1; done    # 40 тестов, все зелёные на 29.12 (сессия 62)
+   cd /tmp/w && for f in tests/*.test.mjs; do node $f | tail -1; done    # 42 теста, все зелёные на 29.12 (сессия 65)
 
 НОВЫЙ ПУСТОЙ POD (так было в сессии 37: Pod пересоздан, прежний недоступен)
    Поднять из GitHub + npm за ~2 мин: шапка tools/restore_pod.sh — какие 5 файлов загрузить в Pod по URL (сеть есть только
@@ -40,7 +40,16 @@ HANDOFF — КАК РАБОТАТЬ НАД «БЛОКИ ПО ЧИСЛАМ» (Pha
 - Оплата в браузере на поддельном SDK (tools/fake_ysdk.js; клики мышью, отладочная и релизная сборки, ~70 с):
   OUT_DIR=dist_dbg bun tools/build.mjs --debug && bun tools/build.mjs && node tools/pay_e2e.mjs [--shots ПАПКА]
   (REL=папка — проверить распакованный релизный архив; путь ОТНОСИТЕЛЬНО /tmp/w: распаковать в /tmp/w/rel_check и
-  REL=rel_check, абсолютный путь молча не работает; 49 проверок, все зелёные на 27.12, сессия 44)
+  REL=rel_check, абсолютный путь молча не работает; 49 проверок, все зелёные на 29.12, сессия 65)
+- Сборка для Playgama (Playgama Bridge 2.5.3, сессии 64–65; platform/bridge/README.txt, README.txt «СБОРКА ДЛЯ
+  PLAYGAMA»): bun tools/build.mjs --platform bridge -> dist_bridge/ ; отладочная:
+  OUT_DIR=dist_bridge_dbg bun tools/build.mjs --platform bridge --debug ; запуск: node tools/smoke_boot.mjs dist_bridge
+  (поддельный Bridge smoke подставляет сам, если рядом с index.html есть playgama-bridge-config.json).
+  С настоящим Bridge в Chromium (нужны обе сборки Bridge; ~45 с, 37 проверок, все зелёные на 29.12, сессия 65):
+  node tools/bridge_e2e.mjs [--shots ПАПКА]   (DBG= / REL= — распакованные архивы, пути ОТНОСИТЕЛЬНО /tmp/w, как у pay_e2e)
+  Архив для Playgama (index.html в корне, рядом playgama-bridge.js и конфиг):
+  python3 -c "import shutil;shutil.make_archive('/files/pod/release/shikaku_blocks_phaser_playgama_ГГГГ-ММ-ДД_что','zip','dist_bridge')"
+  Яндекс-сборку при правках под Bridge проверять тоже: smoke dist/dist_dbg и pay_e2e (общий код).
 - Значки порта, которых нет в Godot (art/icons: no_ads — нейросеть, исходник art/icons/raw/; globe + globe.svg и chevron
   — рисуются кодом): python3 tools/make_port_icons.py && python3 tools/build_assets.py /tmp/src/shikaku_blocks-main atlas
   (пересобирает атлас public/assets/icons.*; res_index.js — при сборке). Воспроизводится байт в байт (сессия 43).
@@ -62,7 +71,7 @@ HANDOFF — КАК РАБОТАТЬ НАД «БЛОКИ ПО ЧИСЛАМ» (Pha
   metrika.csv; в Компьютере сети нет), агент: python3 tools/metrika_levels.py report metrika.csv -o ПАПКА ->
   levels_report.txt + levels.csv. Пример на модели: … demo -o ПАПКА. Шапка скрипта — формат CSV, токен, источники.
 
-СОСТОЯНИЕ НА 29.12.2026 (сессия 62)
+СОСТОЯНИЕ НА 29.12.2026 (сессия 65)
 - Порт закончен; 8 языков; ручной выбор языка в настройках и паузе; промо de/it (тексты, 16 скриншотов, 4 ролика).
 - 21.7 покупки: код, окно магазина и тесты готовы (сессии 37–41). Платежи, товары no_ads / hints_10 / hearts_5,
   цели Метрики и проверка в черновике сделаны пользователем (сессия 59). Три решения агента пользователь подтвердил (сессия 59).
@@ -164,7 +173,25 @@ HANDOFF — КАК РАБОТАТЬ НАД «БЛОКИ ПО ЧИСЛАМ» (Pha
   (с «Сбросить прогресс» и «Лабораторией») — ..._v1_0_debug.zip. Патч для GitHub против main 24e8530 (= сессия 62):
   /files/pod/patches/v1_0_hide_album_crowns_vs_github_24e8530_2026-12-29.patch (git apply --check — чисто).
   Пользователю: git apply + push; архив в черновик (PLAN 22.5b), потом 17.
-- GitHub (katabasis1/shikaku_blocks_phaser): main 24e8530 = состояние сессии 62. Источник правды — Pod.
+- Сессия 64 (29.12): решение пользователя — вторая сборка для Playgama через Playgama Bridge (Poki — нет: там только
+  эксклюзив; Яндекс-сборку на модерации не трогать). bun tools/build.mjs --platform bridge: src/core/platform.js
+  (IS_BRIDGE, REVIVE_MAX 1, без своих таймеров рекламы, без Esc), src/autoload/bridge_glue.js (интерфейс GodotYSDK),
+  Storage на bridge.storage, язык из bridge.platform.language, магазина и оценки нет, лидеры/вход — по YSDK.caps.
+  tools/fake_bridge.js, tests/bridge.test.mjs, шаги Bridge в smoke_boot.
+- Сессия 65 (29.12, Pod новый — vlt_vomozKPWB13LVo, поднят из katabasis1/shikaku_blocks_phaser_playgama 12298e0 =
+  сессия 64): Bridge не поднялся -> caps по умолчанию выключены (нет кнопки лидеров и текста «…в Яндекс Играх»);
+  caps.rewarded = advertisement.isRewardedSupported (нет награды на площадке — подсказки без рекламы); при скрытии
+  вкладки — bridge.storage.flush() после своей записи. tools/bridge_e2e.mjs — настоящий Bridge 2.5.3 в Chromium.
+  42/42 (bridge 38), smoke все 4 сборки, pay_e2e 49/49, bridge_e2e 37/37 (и на распакованных архивах); снимки
+  qa/bridge_s65/.
+- Последние архивы для Playgama: /files/pod/release/shikaku_blocks_phaser_playgama_2026-12-29_v1_0.zip (сессия 65),
+  отладочный ..._v1_0_debug.zip. Яндекс: архив на модерации — сессии 63 (в этом Pod его нет; код Яндекс-ветки с тех пор
+  меняли только сессии 64–65 под IS_BRIDGE — пересобрать bun tools/build.mjs, если понадобится).
+- Патч для GitHub katabasis1/shikaku_blocks_phaser_playgama против main 12298e0 (= сессия 64):
+  /files/pod/patches/playgama_bridge_fixes_vs_github_playgama_12298e0_2026-12-29.patch (git apply --check — чисто).
+  Пользователю: git apply + push в shikaku_blocks_phaser_playgama; архив — в консоль Playgama (PLAN 2.6).
+- GitHub: katabasis1/shikaku_blocks_phaser main 24e8530 = сессия 62 (+ патч сессии 63, если применён);
+  katabasis1/shikaku_blocks_phaser_playgama main 12298e0 = сессия 64. Источник правды — Pod.
 - Godot-версия не поддерживается: docs/GODOT_LEGACY.txt.
 
 ЧТО ОТДАТЬ ПОЛЬЗОВАТЕЛЮ В КОНЦЕ СЕССИИ

@@ -55,6 +55,7 @@
 			(Array.isArray(keys) ? keys : [keys]).forEach(function (k) { delete o.store[k]; });
 			return Promise.resolve();
 		},
+		flush: function () { log.push(['storage.flush']); return Promise.resolve(); }, // как в 2.5.3: отправить сразу
 	};
 	var lbEntries = opt.lbEntries || [{ id: 'p2', name: 'Bob', score: 90, rank: 2 }, { id: 'me', name: 'Me', score: 120, rank: 1 }];
 	W.bridge = {

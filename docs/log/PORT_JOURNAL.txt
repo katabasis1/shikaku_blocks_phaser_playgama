@@ -1541,3 +1541,70 @@ playgama-bridge.js кладётся в архив, без CDN), playgama-bridge-
   core/platform.js, Storage на bridge.storage, env.js (язык), input.js (Esc), ysdk.js (caps, revive_max, без таймеров),
   game.js (одно продолжение), menu.js (лидеры по caps). Дальше в этом шаге: build.mjs --platform bridge (index.html,
   playgama-bridge.js, конфиг), smoke и тесты на поддельном Bridge, проверка с настоящим Bridge в Chromium, архивы, патч.
+
+=== СЕССИЯ 65 (29.12.2026, ~12:20 МСК, «продолжи» + ссылка на новый репозиторий katabasis1/shikaku_blocks_phaser_playgama) ===
+Положение: Pod «шикаку» снова новый и пустой (id vlt_vomozKPWB13LVo). Пользователь завёл отдельный репозиторий
+github.com/katabasis1/shikaku_blocks_phaser_playgama (1 коммит, 29.12 ~12:08 МСК) — состояние сессии 64 (в журнале
+сессия 64 обрывается на шаге 1, но в снимке уже есть build.mjs --platform bridge, platform/bridge/, tools/fake_bridge.js,
+tests/bridge.test.mjs). План: 1) поднять Pod из этого снимка (restore_pod.sh); 2) прогон тестов, разобрать, что из
+шага 1 сессии 64 сделано и что нет; 3) доделать: сборка dist_bridge / dist_bridge_dbg, smoke на поддельном Bridge,
+проверка в Chromium с настоящим playgama-bridge.js, Яндекс-сборка не изменилась; 4) архивы для Playgama, патч,
+PLAN/CHANGELOG/HANDOFF/README. Ход — записи ниже, после каждого шага.
+- [сессия 65, шаг 1] В POD: source/shikaku_blocks_phaser-main_2026-12-29_playgama.zip (codeload
+  katabasis1/shikaku_blocks_phaser_playgama main, база следующего патча), source/shikaku_blocks-main.zip (Godot),
+  vendor/phaser-4.2.1.tgz, eventemitter3-5.0.1.tgz, chrome-aws-lambda-10.1.0.tgz (npm). restore_pod.sh -> phaser_port/.
+- [сессия 65, шаг 2] Разбор снимка: из шага 1 сессии 64 в снимке уже есть build.mjs --platform bridge (bridgeIndex,
+  playgama-bridge.js + конфиг рядом с index.html), tools/fake_bridge.js, tests/bridge.test.mjs (31), smoke_boot.mjs для
+  сборки Bridge (шаги «без магазина, Esc без паузы» и «сохранения только в bridge.storage»). НЕТ: tools/bridge_e2e.mjs
+  (на него ссылаются fake_bridge.js и bridge.test.mjs), записей о Bridge в PLAN/CHANGELOG/HANDOFF/README, архивов, патча.
+  Прогон: 42/42 тестов зелёные (55 с). Сборки dist, dist_dbg, dist_bridge, dist_bridge_dbg — smoke_boot OK все четыре
+  (game.js 1386 КБ, gzip 390 КБ; dist_bridge 6176 КБ = dist + playgama-bridge.js 404 КБ).
+- [сессия 65, шаг 3] Найдено при разборе: если Bridge не поднялся (нет playgama-bridge.js, initialize отклонён), связка не
+  отдаёт caps, а YSDK.caps по умолчанию были «всё есть» — в меню видна кнопка лидеров, а на экране лидеров текст
+  «Таблица лидеров — в Яндекс Играх» (для Playgama — упоминание чужой площадки). В POD: ysdk.js — caps по умолчанию
+  !IS_BRIDGE (в Яндекс-сборке как было); leaderboard_data.js — в сборке Bridge «нет SDK» -> «Не удалось загрузить.
+  Проверьте интернет» (строка уже переведена на 8 языков). tests/bridge.test.mjs +2 проверки (33; с прежними caps — FAIL).
+  Других видимых игроку упоминаний Яндекса в game.js нет (остальное — комментарии/консоль). Беседа pPiPUZ04gE.
+- [сессия 65, шаг 4] Проба настоящего Bridge 2.5.3 в Chromium (dist_bridge_dbg на 127.0.0.1): платформа mock, язык из
+  navigator.language, межстраничной и награды НЕТ (isInterstitialSupported / isRewardedSupported = false), лидеров нет,
+  storage — local_storage. А YSDK.is_rewarded_available() было просто is_available — игра предлагала бы «за рекламу»
+  (подсказки, сердце, заморозка серии), которой на площадке нет. В POD: bridge_glue.js — caps.rewarded =
+  advertisement.isRewardedSupported; ysdk.js — caps.rewarded (по умолчанию !IS_BRIDGE), is_rewarded_available() =
+  is_available && caps.rewarded !== false (без награды — как Яндекс без SDK: подсказки без рекламы). bridge.test.mjs
+  +4 (37 ok).
+- [сессия 65, шаг 5] Найдено на настоящем Bridge: он копит storage.set 5 с и сам сбрасывает очередь при скрытии вкладки,
+  но его обработчики visibilitychange/pagehide поставлены раньше наших (initialize — до game.js), так что запись игры
+  при скрытии вставала в очередь уже ПОСЛЕ его сброса и при закрытии вкладки доходила только до резервной копии Bridge.
+  В POD: src/core/storage.js — Bridged.push() = bridge.storage.flush() (если есть), при скрытии/pagehide — flush() и
+  сразу push(); tools/fake_bridge.js — storage.flush (журнал 'storage.flush'); tests/bridge.test.mjs +1 (flush после
+  последнего set) — 38/38.
+- [сессия 65, шаг 6] В POD: tools/bridge_e2e.mjs — настоящий Playgama Bridge 2.5.3 (platform/bridge/playgama-bridge.js)
+  в headless Chromium (127.0.0.1 -> платформа mock): dist_bridge_dbg, dist_bridge и режимы «файла Bridge нет» (404) и
+  «initialize отклонён». Проверяет порядок загрузки (Bridge -> конфиг -> game.js), ни sdk.js, ни Метрики, game_ready и
+  прогресс 100, caps mock (без лидеров, входа, оценки, награды), одно storage.get при запуске, в localStorage пишет
+  только Bridge, flush при скрытии, Esc без паузы, gameplay_started/stopped, уровень подсказками без рекламы, прогресс
+  после перезагрузки, межстраничная/награда без рекламы не вешают игру, язык (de -> de, ja -> en), релиз без __shikaku,
+  без Bridge — старт, откат Storage в localStorage, кнопки лидеров нет. Обе сборки Bridge пересобраны со всеми
+  правками: 37/37. Снимки прогона были только в /tmp (Компьютер пересоздан — пропали; пересоздаются --shots ПАПКА).
+- [сессия 65, шаг 7] (~12:55 МСК, «продолжи», другой пользователь Pod; Компьютер пересоздан — setup_env.sh с Chromium из
+  vendor/) В POD: шаги 5–6 дописаны в журнал (прежний ответ их не записал). Полный прогон после правок сессии 65:
+  42/42 тестов зелёные (bridge 38, leaders_lab 66, menu 207, autoload 17, settings_panel 124 …). Дальше: 4 сборки +
+  smoke, pay_e2e (Яндекс не изменился), bridge_e2e со снимками в Pod, архивы Playgama, патч, документация.
+- [сессия 65, шаг 8] Сборки dist, dist_dbg, dist_bridge, dist_bridge_dbg (game.js 1387 КБ, gzip 391 КБ; dist_bridge
+  6176 КБ) — smoke_boot OK все четыре (в Bridge — шаги «без магазина, Esc без паузы», «сохранения только в
+  bridge.storage»). pay_e2e 49/49 (Яндекс-сборка: правки сессии 65 только под IS_BRIDGE или при caps «всё есть» —
+  поведение как было; байтового сравнения нет — минификатор переименовывает). bridge_e2e 37/37 (45 с). В POD: снимки
+  прогона qa/bridge_s65/ (1_win, 2_menu, 3_menu_de — отладочная; 4_release — релиз: PLAY / DAILY PUZZLE / LEVELS,
+  без лидеров, магазина, «ЛАБОРАТОРИИ»; 5_missing, 5_reject — без Bridge).
+- [сессия 65, шаг 9] В POD: архивы для Playgama (index.html в корне, рядом playgama-bridge.js и конфиг):
+  release/shikaku_blocks_phaser_playgama_2026-12-29_v1_0.zip (4,9 МБ, релиз) и ..._v1_0_debug.zip (6,3 МБ, отладочная:
+  «Сбросить прогресс», «ЛАБОРАТОРИЯ»). Распакованы в /tmp/w/{rel,dbg}_check_bridge — побайтно = сборкам;
+  DBG=dbg_check_bridge REL=rel_check_bridge node tools/bridge_e2e.mjs — 37/37 на самих архивах.
+- [сессия 65, шаг 10] В POD: документация. README — две сборки и два репозитория, Pod vlt_vomozKPWB13LVo, раздел
+  «СБОРКА ДЛЯ PLAYGAMA», platform/bridge/, 42 теста. HANDOFF — «Частые операции» (сборка Bridge, bridge_e2e, архив
+  Playgama), состояние на сессию 65 (сессии 64–65, архивы, патч, GitHub). PLAN — строка сессий 64–65, раздел 2.6
+  PLAYGAMA (P1 сделано; P2 патч, P3 архив в консоль Playgama и проверка глазами, P4 страница игры, P5 правки по
+  замечаниям), решение 29.12 в разделе 7, риск в разделе 8. CHANGELOG — в 1.0.0 блок «Сборка для Playgama».
+  Патч patches/playgama_bridge_fixes_vs_github_playgama_12298e0_2026-12-29.patch — против main 12298e0 репозитория
+  katabasis1/shikaku_blocks_phaser_playgama (снимок source/shikaku_blocks_phaser-main_2026-12-29_playgama.zip; коммит
+  — из комментария zip). Сессия 65 закончена: от пользователя — PLAN 2.6, P2–P4.

@@ -37,7 +37,11 @@ export function installBridgeGlue() {
 		try { B.lbType = String(b.leaderboards.type || 'not_available'); } catch (e) { B.lbType = 'not_available'; }
 		var authOk = false;
 		try { authOk = !!b.player.isAuthorizationSupported; } catch (e) {}
-		B.caps = { leaderboards: lbInGame(), auth: authOk && lbInGame(), review: false, platform: String(b.platform.id || "") };
+		// Сессия 65: rewarded — есть ли награда за рекламу на площадке (иначе YSDK.is_rewarded_available() = false: подсказки
+		// без рекламы, в окне сердец нет «смотреть рекламу» — как в Яндекс-сборке без SDK).
+		var rewOk = false;
+		try { rewOk = !!b.advertisement.isRewardedSupported; } catch (e) {}
+		B.caps = { leaderboards: lbInGame(), auth: authOk && lbInGame(), review: false, rewarded: rewOk, platform: String(b.platform.id || "") };
 		// Пауза и звук площадки — события модуля platform (Bridge 2.5.3 пересылает их туда: platform._forwardEvent).
 		try {
 			var pe = b.platform && typeof b.platform.on === 'function' ? b.platform : b;
