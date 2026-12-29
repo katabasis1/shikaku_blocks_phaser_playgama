@@ -1,0 +1,10 @@
+{
+    "loadingScreenType": "none",
+    "advertisement": {
+        "minimumDelayBetweenInterstitial": 60,
+        "useBuiltInErrorPopup": false
+    },
+    "game": {
+        "adaptToSafeArea": false
+    }
+}

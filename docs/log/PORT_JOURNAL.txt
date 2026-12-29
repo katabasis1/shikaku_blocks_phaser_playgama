@@ -1,0 +1,1543 @@
+ЖУРНАЛ РАБОТ PHASER-ВЕРСИИ (до 27.12.2026 — файл HANDOFF.txt; с сессии 36 — docs/log/PORT_JOURNAL.txt)
+=========================================================================
+Новые записи — В КОНЕЦ этого файла. Правила и как начать — HANDOFF.txt; что за проект — README.txt; план — PLAN.txt.
+Шапка ниже («ГДЕ ЧТО ЛЕЖИТ», «ОКРУЖЕНИЕ») — история 24.12; id Pod и пути там устарели (сейчас — README.txt).
+
+ПЕРЕНОС «Шикаку: Блоки» (Godot 4.7) -> Phaser. ЖУРНАЛ ДЛЯ СЛЕДУЮЩЕГО АГЕНТА
+Задача пользователя (24.12.2026): перенести весь проект https://github.com/katabasis1/shikaku_blocks
+из Godot в Phaser «один в один». Цель — минимальный вес билда и быстрая загрузка.
+ПРАВИЛО ПОЛЬЗОВАТЕЛЯ (подтверждено 26.12): весь прогресс и каждый сделанный шаг сразу сохранять и записывать в этот
+журнал в Pod (/files/pod/phaser_port), НЕ во /tmp и не в файлы беседы — иначе работа пропадёт и её придётся делать заново.
+
+ГДЕ ЧТО ЛЕЖИТ (Pod «шикаку», с 26.12 id vlt_oDldrzSuzxR3Jr — старый vlt_3TWTphERPeRwUo недоступен; в песочнице /files/pod)
+- source/shikaku_blocks-main.zip — исходник Godot (ветка main, скачан 24.12 через files__upload_from_url
+  https://github.com/katabasis1/shikaku_blocks/archive/refs/heads/main.zip). Распаковка:
+  cd /tmp && mkdir -p src && cd src && unzip -q -o /files/pod/source/shikaku_blocks-main.zip
+- phaser_port/ — новый проект на Phaser (исходники, скрипты сборки, этот журнал).
+
+ОКРУЖЕНИЕ
+- В песочнице НЕТ интернета (allowlist пуст). npm install невозможен. Внешние файлы качать только
+  инструментом files__upload_from_url прямо в /files/pod/... (работает с публичными https).
+- Есть: bun 1.3.14 (бандлер+минификатор), node 24, ffmpeg (mp3/aac/opus/vorbis/webp), imagemagick 6,
+  python3 + fonttools (woff2 писать нельзя: нет brotli; можно WOFF/TTF-субсет), pillow.
+
+ЖУРНАЛ ШАГОВ (новые записи — внизу)
+- [24.12 шаг 0] Pod был пуст. Скачан исходник в source/. Создан этот файл.
+- [24.12 шаг 1] Движок: Phaser 4.2.1 (последний на npm 24.12). Скачаны в Pod:
+  vendor/phaser-4.2.1.tgz, vendor/eventemitter3-5.0.1.tgz (зависимость исходников Phaser).
+  Распаковка: mkdir -p /tmp/vendor/node_modules && cd /tmp/vendor && tar xzf /files/pod/vendor/eventemitter3-5.0.1.tgz
+  && mv package node_modules/eventemitter3 && tar xzf /files/pod/vendor/phaser-4.2.1.tgz && mv package node_modules/phaser
+  Замер: полный dist/phaser.min.js = 1376 КБ (gzip 352 КБ). Своя сборка из src (phaser-core.js, только WebGL, без Canvas-
+  рендера, без отладки) через Bun.build + плагин, заменяющий `typeof WEBGL_RENDERER` и т.п. на true/false
+  (bun --define не умеет ключи с typeof) = 847 КБ (gzip 227 КБ). Скрипт пробы: phaser_port/tools/phaser_build_probe.mjs.
+  Важно: импорт только относительным путём ./node_modules/phaser/src/... (поле exports в package.json закрывает подпути);
+  phaser3spectorjs подменяется пустышкой.
+- [24.12 шаг 2] Ассеты: скрипт phaser_port/tools/build_assets.py (вход — распакованный исходник в /tmp/src/...,
+  выход — phaser_port/public/assets/, уже собрано и лежит в Pod). Итог:
+    icons.webp 255 КБ (атлас 2048x1096, 39 иконок, WebP q80/alpha80; визуально без потерь) + icons.png 266 КБ
+    (запасной, палитра) + icons.json (Phaser JSON Hash; имя кадра = имя файла без .png);
+    sfx.mp3 117 КБ (15 звуков одной дорожкой, моно 64k, тишина 0,25 с между звуками; sfx.json: {имя:[start,dur]});
+    music.webm 448 КБ (Opus 40k constrained) + music.mp3 668 КБ (запасной); музыка грузится лениво, после старта;
+    fonts/nunito_black.woff 16 КБ, nunito_extrabold.woff 17 КБ (субсет кир+лат+тур; woff2 нельзя — нет brotli).
+  Было в Godot: иконки ~1 МБ PNG, звуки ~0,9 МБ WAV, музыка 1 МБ OGG, шрифты 126 КБ + wasm движка ~35 МБ.
+  Идеи на потом (ещё меньше): sfx синтезировать в рантайме (порт tools/make_sfx.py, 616 строк DSP) — минус 117 КБ;
+  атлас ×0,75 — 190 КБ вместо 255.
+  Звук будет своим модулем на Web Audio (шины Master/Music/SFX = GainNode, голоса, pitch = playbackRate), а не
+  Phaser Sound — так точнее повторяется autoload/audio.gd и можно собрать Phaser с FEATURE_SOUND=false.
+- [24.12 шаг 3] Фаза 1 начата. Готово и СВЕРЕНО: src/core/color.js (Color как в Godot), src/core/geom.js (Vector2i/Rect2i
+  -> {x,y}/{x,y,w,h}, idiv, clamp и т.п.), src/scripts/palette.js, level_pack_data.js и lab_levels_data.js (АВТОГЕН:
+  tools/convert_gd_data.py), level_pack.js (get_level -> null вместо {}), level_generator.js (Rng xorshift32 побитово как
+  в Godot), shikaku_solver.js (маски lo/hi вместо int64). Тест tests/levels.test.mjs: 1300/1300 строк эталона
+  tests/expected_levels.txt совпали (md5 1000 уровней, статусы и причины тупиков первых ходов 1–60, 300 процедурных).
+  Запуск: node tests/levels.test.mjs
+- [24.12 шаг 4] Перенесены chapters.js, hearts.js (тест tests/hearts.test.mjs: 1321/1321 строк M и R эталона
+  hearts_expected.txt; строки W/D проверят HeartsPanel.offer_for/after_ad — когда перенесём ui/hearts_panel),
+  daily_challenge.js (уровень дня сверен с Python-формулой; DailyChallenge.now_ms — подмена «сейчас» для тестов).
+- [25.12 шаг 5] Новая сессия. Перенесены tutorial.js, lab_levels.js (get_level/next_after/first_open -> null вместо {}),
+  leaderboard_data.js (display_name: длина в символах Unicode), game_layout.js (Rect2 -> {x,y,w,h}). Проверено вручную.
+- [25.12 шаг 6] juice_config.js — генерируется tools/convert_juice.py (148 чисел, OFF 107, KEEP 41, off_list_errors пуст).
+  Ядро src/core/: signal.js (Signal: connect/once/disconnect/emit), i18n.js (TranslationServer, tr(msgid), fmt() = оператор %),
+  env.js (DEBUG через __DEBUG__, OS.has_feature по UA, Time.get_ticks_msec, gdInt = int() GDScript), storage.js (ConfigFile ->
+  localStorage JSON, ключи 'shikaku_blocks/save.cfg' и '.../settings.cfg', запасной — память), tree.js (Tree: paused,
+  call_deferred/flush_deferred, create_timer, add_process, time_scale — главный цикл должен звать Tree.tick(dt) и flush_deferred()).
+  src/i18n/en.js, tr.js — tools/convert_po.py из locale/*.po (113 строк).
+- [25.12 шаг 7] Автозагрузки src/autoload/: game_state.js (словари-уровни -> Map), audio.js (Web Audio: шины Master/Music/SFX,
+  спрайт sfx.mp3+sfx.json, голоса VOICES c max_polyphony=1, музыка <audio> webm/mp3 через MediaElementSource, приглушение
+  exponentialRamp = линейно в дБ; Audio.init(), await Audio.load_sfx(url,map), Audio.load_music(baseUrl)),
+  analytics.js (window.ShikakuMetrika; ErrorLogger -> window.onerror), ysdk.js + ysdk_glue.js (GLUE_JS дословно,
+  опрос очереди в Tree.add_process). Дымовой тест /tmp пройден (merge_save_data, complete_level, flags).
+  Переход со старого сохранения Godot (IndexedDB /userfs) НЕ делается: прогресс вернётся из облака Яндекса (merge).
+- [25.12 шаг 8] public/index.html — перенос web/shell.html готов (экран загрузки, Метрика, fit холста, window.ShikakuBoot:
+  progress/started/failed/onResize/view, грузит game.js). Сделан прошлым агентом, запись добавлена в начале сессии 3.
+- [25.12 сессия 3] Начата. Распаковка исходника и vendor — как выше. План сессии: tools/build.mjs (сборка game.js),
+  quality/transition, затем UI-кит + шейдеры + сцены (меню -> карта -> игра).
+- [25.12 сессия 3, шаг 9] Архитектура сцен — см. RUNTIME.txt (мини-рантайм «как Godot» в src/gd/).
+  Готово: src/gd/math.js, src/gd/tween.js (проверен), src/gd/node.js. core/signal.js: авто-отключение
+  обработчиков освобождённого узла (ctx._freed) + wait(). core/color.js: from_hsv, h/s/v, blend, add/sub, to_html.
+- [25.12 сессия 4] Начата (агент 4). Распаковка source+vendor в /tmp — как выше. План: src/gd/control.js, text.js, render.js,
+  input.js, scene.js, tools/build.mjs, src/main.js -> первый запуск (меню), затем UI-кит/шейдеры/сцены.
+- [сессия 4] Готовы: src/gd/resources.js (Resource, Font+FONTS, Texture2D, CanvasTexture2D, Image/ImageTexture, Gradient(Texture2D),
+  StyleBox(Flat/Empty), Theme, Shader/ShaderMaterial, load()/preload() через register_res), src/gd/text.js (перенос строк Godot,
+  обрезка «…», растеризация текста на canvas: тень->обводка->заливка), src/gd/control.js (Control: якоря/offsets/grow/min size/
+  тема с цепочкой вариаций; контейнеры Box/VBox/HBox (алгоритм _resort из box_container.cpp), Margin, Panel(Container), Center,
+  Scroll (упрощ.); ColorRect, Panel, TextureRect (все stretch/expand), Label, BaseButton/Button). node.js: _process_internal,
+  CanvasLayer (visible/transform), global_transform обрывается на CanvasLayer.
+- [сессия 4] Готовы: src/gd/scene_data.js (V/C/R/X/S/NP — маркеры, клонируются при instantiate), src/gd/scene.js (PackedScene.instantiate
+  как SceneState::instantiate: тип/скрипт -> свойства (theme_override_*, metadata/*, shader_parameter/*, libraries) -> add_child ->
+  owner/unique names -> группы -> conn; make_tres (Theme из main_theme, Resource со скриптом); Window = корень (size видимой области,
+  _set_size пересчитывает якоря); register_script(path, Class), register_node_type, register_scene_data), src/gd/anim.js
+  (AnimationPlayer/Animation/AnimationLibrary: value-треки, linear/cubic Barry-Goldman, ease transitions, loop). tests/layout.test.mjs — OK.
+- [25.12 сессия 5] Начата (агент 5). Распаковка source+vendor в /tmp — как выше. План: render.js (WebGL2-батчер через
+  Phaser Extern — см. RUNTIME.txt, раздел «Отрисовка»), конвертер шейдеров tools/gdshader2js.py -> src/shaders/*.js,
+  input.js, tools/build.mjs, src/main.js, затем UI-кит и меню.
+- [сессия 5, шаг 10] Шейдеры: tools/gdshader2js.py -> src/shaders/*.js + index.js (АВТОГЕН, 15 шт., sdf.gdshaderinc
+  инлайнится). Обёртка GLSL ES 3.00 — src/gd/shader_prelude.js (UV, COLOR, TIME, TAU…, выход премультиплицирован).
+  Проверка компилятором: vendor/glslang-16.7.0-linux.tar.gz (скачан в Pod) -> node tools/check_shaders.mjs — все 15 OK.
+  РЕШЕНИЕ: рендер — WebGL2 (как и у Godot web, он тоже требует WebGL2). Контекст webgl2 создаём сами и отдаём Phaser
+  (config.context); дерево рисует один Phaser.GameObjects.Extern своим батчером (src/gd/render.js) — шейдеры Godot
+  переносятся без переписывания, порядок/modulate/клипы — как в Godot.
+- [сессия 5, шаг 11] src/gd/viewport.js (SubViewport/ViewportTexture), src/gd/render_geom.js (тесселяция: rect, полилиния,
+  круг, многоугольник с ушной триангуляцией, текстура с плиткой/зеркалом, StyleBoxFlat — порт style_box_flat.cpp).
+- [сессия 5, шаг 12] (запись добавлена агентом 6 по файлам) src/gd/input.js — ввод как Viewport::push_input Godot 4
+  (_input -> GUI с захватом/mouse_filter/hover -> _shortcut_input -> _unhandled_key_input -> _unhandled_input; эмуляция мыши
+  из касаний; attach_dom(canvas) — DOM pointer/wheel/key -> InputEvent*). tests/input.test.mjs — OK. Правки control.js/node.js/
+  resources.js под ввод. tools/gen_res_index.py -> src/res_index.js (АВТОГЕН: сцены/tres, шейдеры, шрифты, кадры атласа иконок).
+  ВНИМАНИЕ: tools/build.mjs и src/main.js в PORT_PLAN помечены [x], но файлов НЕ было — делает сессия 6.
+- [25.12 сессия 6] Начата (агент 6). Распаковка source+vendor в /tmp — как выше; рабочая копия: cp -r /files/pod/phaser_port /tmp/w.
+  Все 4 теста зелёные (levels 1300/1300, hearts 1321/1321, layout OK, input OK). План: tools/build.mjs, src/main.js (Boot:
+  загрузка атласа/шрифтов/sfx, Window+автозагрузки, Extern -> Renderer.render, кадр SceneTree.frame), первый запуск меню.
+- [сессия 6, шаг 13] tools/build.mjs: `bun tools/build.mjs [--debug]` -> dist/ (копия public/ + game.js). Phaser из PHASER_DIR
+  (по умолч. /tmp/vendor/node_modules/phaser), импорты 'phaser/src/...' резолвит плагин; флаги: только WebGL, FEATURE_SOUND=false.
+  Перед сборкой зовёт gen_res_index.py. Первый замер: game.js 984 КБ (gzip 265 КБ), dist 2,7 МБ.
+  src/main.js: WebGL2-контекст сами -> Phaser Game (config.context, scale NONE, свой ввод — Phaser input выключен), сцена Boot:
+  атлас icons(.webp|.png)+sfx.json -> шрифты (document.fonts.load) -> Renderer(gl)+кадры атласа -> Window (stretch canvas_items/
+  expand: zoom=min(cw/720,ch/1280)) -> автозагрузки Analytics, GameState, Audio(+load_sfx), YSDK -> attach_dom -> Extern.render =
+  Renderer.render(root, fb, w, h, zoom, CLEAR) -> change_scene_to_file(menu.tscn); первый кадр -> ShikakuBoot.started(), музыка.
+  ShikakuBoot.onResize -> scale.resize + apply_view. TODO: Transition, Quality. src/scripts_index.js — импорты перенесённых .gd.
+  В браузере ещё НЕ проверялось (в песочнице нет браузера) — проверить первым делом, когда будет где.
+  Исправлено: scene.js — инстанс в nodes приходит как X("id") (tscn2js), раньше искался по объекту -> null.
+  Новый тест tests/scenes.test.mjs: все 17 сцен инстанцируются без скриптов и проходят 3 кадра — OK.
+- [сессия 6, шаг 14] UI-кит, начало: src/scripts/soft_shadow.js (SoftShadow), desktop.js (Desktop: наведение/клавиши; PULSE_META
+  общий с будущим Fx), candy_button.js (CandyButton + static tween_release). scripts_index.js импортирует их и регистрирует
+  res://theme/juice.tres -> общий JUICE (Juice.shared_config()).
+  node.js: SceneTree._draw_pass() после flush_deferred — _draw видимых узлов с queue_redraw в том же кадре (как MessageQueue
+  Godot), даже без рендера; команды -> item._cmds_new, render.js _geometry берёт их. Нужно для логики в _draw (CandyButton).
+  tests/candy.test.mjs — OK (5 кнопок меню, нажатие 0,92/тень 0,5, отскок ~1,035 -> 1, disabled 45 % без тени).
+  Desktop.add_hover в CandyButton не зовётся (как в оригинале — его зовёт сцена через add_hover_all).
+- [сессия 6, шаг 15] src/scripts/pill_button.js (PillButton, Tone, caption_size/outline_for/sub_size static) — в scripts_index.
+  control.js: Control.auto_translate_mode (0/1/2) <-> auto_translate (наследование INHERIT не моделируется).
+  Перевод: PillButton слушает TranslationServer.changed (у узлов нет NOTIFICATION_TRANSLATION_CHANGED в рантайме).
+  tests/candy.test.mjs дополнен PillButton (две строки, 0,95, отскок, disabled) — OK.
+- [сессия 6, шаг 16] src/scripts/candy_card.js (CandyCard, Head), pill_label.js (PillLabel) — в scripts_index (+desktop.js).
+  node.js: CanvasItem эмитит сигнал draw после _draw (раньше не эмитился; нужен PillLabel). Проверено в сценах: карточки
+  settings/hearts/leaders/win (body = размер + 2·body_margin), PillLabel RemainingLabel в game. Все тесты OK, сборка OK.
+  UI-кит готов, кроме tex_shadow.gd (ещё не смотрел, кто использует). Дальше: scenes/ui/background.gd, menu_logo.gd, menu.gd,
+  autoload transition.gd/quality.gd — чтобы меню заработало целиком.
+- [25.12 сессия 7] Начата (агент 7). Распаковка source+vendor в /tmp — как выше; рабочая копия cp -rL /files/pod/phaser_port /tmp/w.
+  Сохранение в Pod — после КАЖДОГО шага: for f in $(find src tests tools public -type f); do d=/files/pod/phaser_port/$f;
+  cmp -s $f $d || { mkdir -p $(dirname $d); cat $f > $d; }; done   (cat >, а не mv/cp — сохраняет objectId файла).
+- [сессия 7, шаг 17] Quality (автозагрузка 14.7): src/scripts/quality_governor.js (QualityGovernor, Phase), tests/quality.test.mjs —
+  12 сценариев tools/quality_model.py с ожиданиями selftest._test_quality_governor — 15/15 OK. src/autoload/quality.js
+  (QualityNode + синглтон Quality: level/auto/particles()/level_name/set_level/set_auto/cycle_level/toggle_effects/toggle_meter,
+  changed; фокус — DOM blur/focus/visibilitychange/pagehide вместо NOTIFICATION_APPLICATION_*; F3/F4/F5 только при DEBUG).
+  src/scripts/fps_meter.js (FpsMeter, слой 101; ссылка на Quality — _set_quality, без цикла импортов).
+  Рантайм: core/tree.js Tree.fps (= Engine.get_frames_per_second, раз в секунду); control.js Control.reset_size();
+  scene.js Window.content_scale_mode + CONTENT_SCALE_MODE_*; render.js Renderer.render_root(): при VIEWPORT дерево рисуется
+  в свой FBO размером root.size (zoom 1) и blitFramebuffer LINEAR на холст (низкое качество, quality_low_res).
+  main.js: root.add_child(Transition), root.add_child(Quality) до главной сцены; Extern зовёт R.render_root.
+  ИСПРАВЛЕНО: transition.js — поле _mode перекрывало метод Node._mode() (can_process падал) -> переименовано в _tmode.
+  Новый tests/autoload.test.mjs (шторка меняет сцену, низкое -> VIEWPORT, F3/F4, 30 к/с -> спуск, откат, замок) — 17/17 OK.
+  ВАЖНО для тестов: продолжение `await sig.wait()` — микрозадача; в тестах между кадрами делать `await null` (см. tick()).
+  Отличие от Godot: продолжение после await process_frame выполняется в конце кадра, а не в его начале (±1 кадр).
+  Все 8 тестов зелёные, сборка OK: game.js 1018 КБ (gzip 276 КБ).
+- [сессия 7, шаг 18] Background (scenes/ui/background.gd) -> src/scenes/ui/background.js (register_script, в scripts_index.js).
+  Свет победы, темп/«Меньше движения», тема главы (theme_eq = Dictionary ==), Bake-SubViewport на среднем/низком
+  (размер quality_bg_scale × растяжение окна, 20/10 к/с, картинка со следующего кадра), снятие на высоком.
+  Рантайм: viewport.js — render_target_update_mode стал свойством: присвоение UPDATE_ONCE снимает _done (как Godot);
+  scene.js — Window.get_final_transform() = масштаб zoom (canvas_items) или 1 (VIEWPORT).
+  tests/background.test.mjs — 26/26 OK. Все 9 тестов зелёные; сборка game.js 1083 КБ (gzip 300 КБ: подтянулись chapters/levels).
+  СЛЕДУЮЩЕЕ: tex_shadow.gd (кто использует — header звезды), scenes/menu/menu_logo.gd, menu.gd; затем запуск меню в браузере.
+- [сессия 7, шаг 19] TexShadow (scripts/tex_shadow.gd) -> src/scripts/tex_shadow.js (attach, refresh, 49/9 отсчётов по Quality).
+  tests/tex_shadow.test.mjs 9/9. Заметка: TextureRect с текстурой держит минимальный размер = текстура — в тестах и раскладке
+  ставить expand_mode = EXPAND_IGNORE_SIZE (как в оригинальных сценах).
+- [сессия 7, шаг 20] Block (scenes/game/block.gd) -> src/scenes/game/block.js — весь API: cells/show_number/number_cell/
+  fixed_color/tilt (сеттеры), set_lifted, new_move_tween/is_moving, hop/squash/refuse/settle_tilt, close_number/clear_close
+  (галочка Visual/Check, волна света), slide_in/end_slide, pop, rotate_cells (smear), shake, flash, merge/unmerge, warn/
+  clear_warn, crack, vanish. Твины эффектов — через первый узел группы 'juice' с методом tween(node), иначе create_tween
+  (когда портируем Juice — у него должен быть метод tween(node) и группа 'juice').
+  Рантайм: node.js — CanvasItem.set_notify_transform(on) + SceneTree._xf_pass(): NOTIFICATION_TRANSFORM_CHANGED раз в кадр
+  перед отрисовкой, если глобальное преобразование изменилось (у Godot — сразу; здесь ≤1 кадра задержки, до рисования).
+  ВАЖНО: константы твинов — именованные импорты (TRANS_QUAD, EASE_OUT ...) из gd/tween.js; у класса Tween статиков НЕТ.
+  tests/block.test.mjs 43/43. Все 11 тестов зелёные, сборка OK (game.js 1098 КБ, gzip 304 КБ).
+  СЛЕДУЮЩЕЕ: scenes/menu/logo_sparkles.gd, scenes/menu/menu_logo.gd (строит слово из Block), затем scenes/menu/menu.gd.
+- [25.12 сессия 8] Агент «фывфыв» начинал меню (logo_sparkles/menu_logo/menu + тест), но в Pod ничего не сохранил —
+  его работа потеряна (песочница пересоздана). Повторяет сессия 9.
+- [25.12 сессия 9] Начата. Распаковка source+vendor в /tmp и рабочая копия /tmp/w — как выше. Все 11 тестов зелёные, сборка OK.
+  План: logo_sparkles.gd -> menu_logo.gd -> menu.gd + tests/menu.test.mjs; сохранять в Pod после КАЖДОГО файла.
+- [25.12 сессия 9] ШАГ 21 ГОТОВ: src/scenes/menu/logo_sparkles.js (LogoSparkles; POINTS — массивы [x,y,r,фаза] вместо
+  Vector4; sparkle_state(i) — радиус/альфа для проверок) и src/scenes/menu/menu_logo.js (MenuLogo, register_script
+  menu_logo.gd; _home — Map). tests/menu_logo.test.mjs — логотип в настоящем menu.tscn (menu.gd ещё не перенесён —
+  узел Menu базовый): поле 4×3, размер/центр, Halo, вход, парение, сама садится/поднимается, tap и щелчок, звуки,
+  всплеск, «Меньше движения» (30/30). Все 12 тестов зелёные.
+- [25.12 сессия 9] ШАГ 22 ГОТОВ: src/scenes/game/hud_header.js (HudHeader: format_score, layout_score_row, style_label —
+  статические, ими пользуются меню/карта/победа; register_script hud_header.gd). tests/hud_header.test.mjs — шапка из
+  game.tscn, перенесённая в свой узел (game.gd ещё нет): разряды ru/en/tr, обводка/тень, места строк, звезда и её тень,
+  ужатие длинного заголовка, перевод (28/28). Все 13 тестов зелёные.
+- [25.12 сессия 9] ШАГ 23 ГОТОВ: src/scenes/ui/settings_panel.js (SettingsPanel: настройки/пауза, dev_tools, переключатели,
+  сброс с подтверждением, Esc, «В меню», «Оценить игру», касания заголовка -> Quality.toggle_meter, версия; статические
+  title_size/rate_shown/CARD_W — их берут StreakPanel/HeartsPanel). tests/settings_panel.test.mjs (66/66). Все 14 тестов зелёные.
+  Следом: hearts_bar.gd + hearts_panel.gd (StreakPanel берёт HeartsPanel.BADGE_SHAPE/ROUND/NOTE_FAILED), streak_panel.gd, menu.gd.
+- [26.12 сессия 10] (запись добавлена сессией 11 по файлам) ШАГ 24 ГОТОВ: src/scenes/game/hearts_bar.js (HeartsBar; искры — у первого
+  узла группы 'juice'), src/scenes/ui/hearts_panel.js (HeartsPanel: offer_for/after_ad, реклама, «Пропустить уровень», Esc, ru/en/tr),
+  src/scenes/ui/streak_panel.js (StreakPanel), gd/math.js + Vector3. Тесты hearts_bar 37, hearts_panel 55, streak_panel 45;
+  hearts.test.mjs теперь сверяет и строки W/D (1345 ok). Сессия 10 начинала menu.gd, но в Pod не сохранила (потеряно);
+  с её меню ломались 2 проверки candy.test.mjs (pill pressed/released) — причина не найдена.
+- [26.12 сессия 11] Начата. Все 17 тестов зелёные. План: menu.gd -> src/scenes/menu/menu.js + tests/menu.test.mjs
+  (вкл. _test_streak_freeze_menu), следить за candy.test.mjs.
+- [26.12 сессия 11] ШАГ 25 ГОТОВ: src/scenes/menu/menu.js (Menu, регистрация в scripts_index.js). Отличия от GDScript:
+  static var -> Menu._launch_checked / Menu._freeze_declined; _on_resized переименован в _on_menu_resized (имя занято
+  Control._on_resized — перекрытие сломало бы сигнал resized). LabLevels.SCENE исправлен на 'res://scenes/lab/lab.tscn'.
+  ПРИЧИНА 2 ошибок candy.test.mjs: тест жмёт шестерёнку (bs[0] = SettingsButton) — с настоящим menu.gd она открывает
+  SettingsPanel, а окно ловит весь ввод (как в Godot), и «ИГРАТЬ» уже не нажималась; плюс «ИГРАТЬ» звала Transition вне
+  дерева. Исправлен тест: проверка «шестерёнка открыла настройки», close(), переход «ИГРАТЬ» заглушён. candy: OK.
+  tests/menu.test.mjs — 101 ok: _test_menu (кроме подробностей логотипа — они в menu_logo.test), шестерёнка+сброс,
+  _test_streak_freeze_menu целиком (+ путь через сигналы rew_open/rew_reward/rew_close), _test_first_launch (+ облако
+  молчит дольше FIRST_LAUNCH_CLOUD_WAIT_MS -> change_scene_now, первая сцена запуска — один раз за запуск).
+  Тест подменяет Transition.change_scene/_now журналом. Все 18 тестов зелёные, сборка OK: game.js 1143 КБ (gzip 319 КБ).
+  Следующее по плану: juice.gd (искры, группа 'juice'), затем game.gd и остальная сцена игры.
+- [26.12 сессия 11] ШАГ 26 ГОТОВ: src/gd/particles.js — CPUParticles2D в рантайме (не было): amount/lifetime/one_shot/
+  explosiveness/speed_scale/emitting/restart, local_coords, direction+spread, скорость/гравитация/затухание/угол/вращение/
+  масштаб, color+color_ramp, texture, формы POINT/SPHERE/SPHERE_SURFACE/RECTANGLE/POINTS/DIRECTED_POINTS, сигнал finished,
+  register_node_type. restart() рождает частицы начала цикла сразу (как set_emitting в Godot 4). Рисование — _draw()
+  с draw_set_transform_matrix (обратная глобальная при local_coords=false). Нет кривых, hue/radial/orbit, fixed_fps.
+  src/scenes/game/juice.js (Juice: тряска, hit-stop по Time.get_ticks_usec, пул частиц, landed/lines/event, «Меньше
+  движения», Quality). tests/juice.test.mjs — 58 ok (подменные часы). Все 19 тестов зелёные, сборка OK (game.js 1156 КБ).
+  ЗАМЕЧЕНИЕ ОРИГИНАЛА: в hit-stop _free_emitter берёт только НОВЫЙ узел; lines()/event('line') ставят hit-stop ДО burst,
+  поэтому при полном пуле (pool_size=12) искры линии пропускаются. Перенесено как есть; тест это фиксирует.
+  stars_amount = 0 (звёзды победы убраны в 14.8e) — event('win') частиц не даёт.
+  Следующее: game.gd и остальная сцена игры (board, tray, hint_spark, line_flash, tutorial_coach, win_backdrop).
+- [26.12 сессия 12] Начата. Распаковка source+vendor в /tmp, рабочая копия /tmp/w — как выше. Все 19 тестов зелёные.
+  План: cell_mark.gd -> cell.gd -> board.gd (+ тесты), сохранять в Pod после каждого файла.
+- [26.12 сессия 12] Поле: board.gd, cell.gd, cell_mark.gd, line_flash.gd, win_wave.gd -> src/scenes/game/*.js
+  (зарегистрированы в scripts_index.js; CellMark — без сцены, создаётся new). Тест tests/board.test.mjs (109 ok):
+  _test_lab_board, _test_board_rows, магнит/«щелчок»/пульс (_magnet_problem), причина тупика (alarm_numbers,
+  обычно и «Меньше движения»), появление уровня (числа после своих ячеек по диагоналям, рамка appear), dim_flash,
+  flash_line / celebrate (arrival, peak, свет только в блоках, удаление узла), fit_in / frame_rect_global /
+  global_to_cell, посадка подсказки (float_time, z, landed после полёта; снятый посреди полёта — не садится).
+  Соглашения: клетки — {x,y}, Rect2i — {x,y,w,h}; Board._blocks — Map(Block -> Rect2i), сравнение Rect2i по значению.
+  ИСПРАВЛЕНО в src/gd/tween.js: PropertyTweener с set_delay и значением Vector2/Color падал на старте (delta
+  считалась от ещё не прочитанного initial). Теперь initial и delta — после задержки, как в Godot. Числа раньше
+  «работали» случайно (NaN заменялся позже). Все 20 тестов зелёные, сборка: game.js 1185 КБ (gzip 332 КБ).
+  Не проверено глазами: рамка, гнёзда, знаки механик, волны (браузера нет). glslang в vendor/ нет — check_shaders
+  не запустить (шейдеры не менялись).
+  Дальше: tray.gd, drag_controller.gd, hint_controller.gd + hint_spark.gd, затем tutorial_coach, win_backdrop,
+  chapter_card и game.gd последним.
+- [26.12 сессия 13] Начата. Распаковка source+vendor в /tmp, рабочая копия /tmp/w — как выше. Все 20 тестов зелёные.
+  План: tray.gd -> drag_controller.gd -> hint_controller.gd + hint_spark.gd (+ тесты), сохранять в Pod после каждого файла.
+  - tray.js, drag_controller.js написаны (тестов ещё нет), в node.js добавлен get_process_delta_time; сохранено в Pod.
+  - tray.test.mjs (68 ok): полка (униформы, пустые гнёзда, масштаб), is_activity, дыхание (сила/размах/фазы/середина,
+    гаснет, нельзя, «Меньше движения»), поворот в лотке, дуга возврата, перетаскивание (порог, подъём, PICK, цель, магнит
+    честный — перебор snap_target, dropped, промах OUTSIDE и BAD+refuse+MISS, R/ПКМ на лету с кулдауном, пружина и наклон,
+    cancel, can_play), put_back(drawn), альбом. Лоток из game.tscn, игра — заглушка. Все 21 тест зелёные, сборка 1199 КБ (gzip 336).
+  - hint_spark.js, hint_controller.js, а также их зависимости scripts/fx.js (Fx) и scenes/ui/floating_text.js написаны
+    и зарегистрированы (тестов ещё нет); сохранено в Pod.
+- [26.12 сессия 14] Начата. Распаковка source+vendor в /tmp, рабочая копия /tmp/w — как выше. Все 21 тест зелёные
+  (вместе с непроверенными hint_controller/hint_spark/fx/floating_text), сборка OK. План: tests/hint.test.mjs, затем
+  tutorial_coach.gd, win_backdrop.gd; сохранять в Pod после каждого файла.
+- [26.12 сессия 14] tests/hint.test.mjs — 93 ok: HintController, HintSpark, Fx, FloatingText проверены в настоящей game.tscn
+  (Game — заглушка с commit_place/undo_last/_on_block_landed как в game.gd, без линий и победы). Перенесено из selftest:
+  _hint_run (обычно и «Меньше движения»), _hint_sliding_run, _hint_undo_run, след искры по качеству, _test_stale_ads,
+  цели hint free/ad, подсказка в паузе, штамп комбо и hit-stop. Сверх: free_left/needs_ad/can_request/request, отказ от
+  рекламы (тост), «ставить нечего» (MISS + подскок), эталон вместо решателя, поворот подсказкой, Fx.pulse/hop/float_text.
+  Мутации (убрать reduce_motion, вспышку, alive, проверку сессии, поворот) тест ловит. Правок в самих портах не
+  понадобилось. 22 теста зелёные, сборка OK. Когда будет game.gd — повторить _hint_run на настоящей Game.
+- [26.12 сессия 15] Начата в новом Pod (шикаку, vlt_SmIOsy35MqLhe1): старый Pod недоступен, исходники взяты с GitHub (main).
+  Godot-оригинал — /files/pod/source/shikaku_blocks-main.zip (распаковать в /tmp/src, тесты ждут /tmp/src/shikaku_blocks-main),
+  vendor — /files/pod/vendor/phaser-4.2.1.tgz + eventemitter3-5.0.1.tgz (распаковать в /tmp/vendor/node_modules/{phaser,eventemitter3}).
+  Рабочая копия порта — /files/pod/phaser_port (зеркало репозитория + правки сессии). Все 22 теста зелёные, сборка OK.
+- [26.12 сессия 15] Перенесено:
+  scenes/ui/toast.js (Toast: balance_lines — разрыв по концу предложения, без тире в начале строки, жадно до MAX_LINES;
+  place() принимает Rect2 или прямоугольник GameLayout {x,y,w,h}), scenes/ui/tutorial_hand.js (TutorialHand: play/tap,
+  сигналы arrived/finished, кольцо касания), scripts/confetti.js (Confetti: текстуры в коде, default_count по Quality ×
+  confetti_share × reduced_particles, группа confetti), scenes/game/win_backdrop.js (WinBackdrop: Rays + шейдер win_rays,
+  Confetti, play/set_center/stop), scenes/game/tutorial_coach.js (TutorialCoach: навыки DRAG/ROTATE/ONE_NUMBER, подпись и
+  причины, урок сердец, пульс HINT, on_layout_changed). Все зарегистрированы в scripts_index.js.
+  Тесты: tests/win_ui.test.mjs (194 ok) — Toast в 3 языках на обеих раскладках (_test_toast), рука, фон победы, конфетти;
+  tests/coach.test.mjs (64 ok) — _test_tutorial (L1–L3, пара чисел, подпись до GUARD_LEVELS), причины, ROTATE+TURN_DELAY,
+  HINT, урок сердец, смена раскладки, ошибочный блок, перевод подписи. Game — заглушка (game.gd ещё нет).
+  24 теста зелёные, сборка: game.js 1224 КБ (gzip 344 КБ).
+  Осталось в сцене игры: chapter_card.gd, win_panel.gd, game.gd (последним; после него — повторить _test_tutorial,
+  _hint_run и _test_toast на настоящей Game). Потом map (level_map, map_path), leaders, lab, main_theme.tres.
+- [26.12 сессия 16] Продолжение в том же Pod. Найдено в Pod от конца сессии 15 (в плане не отмечено): scenes/game/chapter_card.js
+  (ChapterCard: wanted/is_press/place/show_chapter/dismiss/clear, рисунок по map_path) и scenes/ui/win_panel.js (WinPanel) —
+  оба сверены и проверены tests/win_panel.test.mjs (113 ok). Отмечены [x].
+- [26.12 сессия 16] Перенесён scenes/game/game.gd -> scenes/game/game.js (Game, 950 строк), подключён в scripts_index.js.
+  Отличия: прямоугольники GameLayout {x,y,w,h} -> Rect2 через R2(); Rect2i ходов — {x,y,w,h}; _on_resized ->
+  _on_game_resized; Transform2D*Rect2 -> _global_rect(); FOCUS_OUT — через window blur (снимается в _exit_tree);
+  перевод — TranslationServer.changed; _mistake {} -> null.
+  Тесты coach/hint/tray/win_ui проверяют компоненты отдельно: в них game.gd перерегистрирован пустой заглушкой GameStub
+  (иначе настоящая Game подключает сигналы второй раз). Новый tests/game.test.mjs (120 ok) — настоящая Game: старт L1,
+  места GameLayout в портрете/альбоме, подпись обучения над полем, тупиковые ходы (трещина через MISTAKE_WARN, возврат через
+  MISTAKE_RETURN, подсказка после ошибки), прохождение подсказками L1/4/12/61 и засчитывание, переигровка без накрутки,
+  победа (_test_win_flow: лучи, окно, места, смена раскладки посреди победы, «Далее» ждёт рекламу), сердца кончились
+  (окно, бесплатное «Продолжить», звёзд 1, без межстраничной), пауза (Esc, окно сердец после паузы), ход и undo_last,
+  карточка главы один раз за сцену, задача дня, «Лаборатория», run_end restart с сердцами.
+  26 тестов зелёные, сборка: game.js 1263 КБ (gzip 356 КБ). В браузере не смотрели.
+  Дальше: map (level_map, map_path), leaders (leaders, leader_rows), lab (lab, lab_row), themes/main_theme.tres.
+- [26.12 сессия 17] Перенесены scenes/map/map_path.gd -> scenes/map/map_path.js (MapPath) и scenes/map/level_map.gd ->
+  scenes/map/level_map.js (LevelMap), оба в scripts_index.js. В gd/control.js добавлен Control.get_parent_area_size().
+  Отличия MapPath: State — объект {LOCKED, PASSED, CURRENT}; visible_range -> {x: нижний, y: верхний}; stars/skipped — Map;
+  draw_style_box хранит стиль по ссылке, поэтому у тени, губы и лица каждой плашки главы свои StyleBoxFlat (_boxes(), на
+  кадр), а не один _banner_box, как в GDScript; картинки (PASSED_TEX, CURRENT_TEX…) — геттеры на preload.
+  Отличия LevelMap: _on_resized -> _on_map_resized; await process_frame -> SceneTree.next_frame(); перевод —
+  TranslationServer.changed.
+  Новый tests/map.test.mjs (45 ok) — настоящая level_map.tscn: _test_level_map (волна, касание, состояния, картинки,
+  фокус FOCUS_AT, видимые уровни, дрожь закрытого, мышь: щелчок / протаскивание / туда-обратно, курсор, пульс и «Меньше
+  движения», альбом, новый игрок) и карта из _test_chapters (rise / level_below, плашка главы 2, текст на ru/en/tr, тема
+  фона посреди экрана); сверх: рисуется только видимое окно, отдельные стили плашки, пропущенный уровень (21.3), Esc /
+  Enter / «домой», переигровка, перевод счёта.
+  27 тестов зелёные, сборка: game.js 1275 КБ (gzip 360 КБ). В браузере не смотрели (прокрутка пальцем/колесом — тоже).
+  Дальше: leaders (leaders, leader_rows), lab (lab, lab_row), themes/main_theme.tres.
+- [26.12 сессия 18] Перенесены scenes/leaders/leader_rows.gd -> leader_rows.js (LeaderRows), leaders.gd -> leaders.js
+  (LeadersScreen), scenes/lab/lab_row.gd -> lab_row.js (LabRow), lab.gd -> lab.js (LabScreen); все в scripts_index.js.
+  Отличия: LeaderRows — TextLine с OVERRUN_TRIM_ELLIPSIS заменён на trim_ellipsis (gd/text.js) + draw_string, базовая
+  линия = верх строки + ascent (как TextLine.draw); добавлен shown_name(row) для тестов. LeadersScreen — Tab объект,
+  data — объект ({} — ждём, как пустой словарь), перевод через TranslationServer.changed. LabScreen — rows: Map,
+  LabLevels.first_open() без открытых — null. Подписки на YSDK — с контекстом this (Signal сам снимает освобождённых).
+  themes/main_theme.tres отмечен [x]: тема уже грузится из scenes_data/theme_main_theme.js (tscn2js) в main.js и во
+  всех тестах; не используется только font_focus_color — он равен font_color, а фокуса у кнопок порта нет (FOCUS_NONE,
+  focus-стили в теме пустые), так что разницы нет.
+  Новый tests/leaders_lab.test.mjs (56 ok): _test_leaders (модель: разрыв, дубликат, имена, старый API, подгонка 14
+  строк; экран вне Яндекса / гость / 40-й, вкладки, ru/en/tr, альбом) и _test_lab_screen (карточки, звёзды, касания и
+  курсор ряда, уровни вне ряда, правила в две строки на трёх языках, колонна); сверх: рисование строк (медали, плашка,
+  «…»), сигналы YSDK (вход, новый результат, SDK грузится), Esc / ← / Enter.
+  28 тестов зелёные, сборка: game.js 1286 КБ (gzip 363 КБ). Все сцены и скрипты из плана перенесены.
+  Дальше: запустить в браузере и чинить; selftest — оставшиеся выборочные проверки; zip для Яндекса.
+- [26.12 сессия 19] ПЕРВЫЙ ЗАПУСК В БРАУЗЕРЕ: экран загрузки висел, «game did not start (stuck after download)»,
+  в консоли «Aborting. Core Plugins missing.» (Game.js:354). Причин две, обе в src/main.js (тесты их не видели: они
+  не создают Phaser.Game):
+  1) не импортирован phaser/src/events/EventEmitter.js — только он регистрирует обязательный плагин ядра EventEmitter
+     в PluginCache; без него new Game() пишет предупреждение и молча останавливается. Добавлен импорт.
+  2) после этого — TypeError «Object prototype may only be an Object or null» в BatchHandlerQuad: цикл в исходниках
+     Phaser BatchHandler.js -> renderer/index -> webgl -> RenderNodes -> BatchHandlerQuad -> BatchHandler. При входе
+     через Game.js (CreateRenderer -> WebGLRenderer) BatchHandlerQuad получал недогруженный BatchHandler. Лечится
+     импортом phaser/src/renderer/index.js самым первым (так грузит и phaser.js).
+  Новое: tools/smoke_boot.mjs — дымовой запуск собранного dist/game.js в Node с заглушками DOM / WebGL2 (настоящие
+  константы — tools/webgl_consts.json из lib.dom.d.ts) / canvas 2D / XHR. Ловит исключения запуска и сцен. Сценарий
+  (для сборки --debug): меню -> уровень 1 подсказками до победы -> касание -> карта (+колесо) -> лидеры -> лаборатория
+  -> альбом -> игра -> Esc -> меню; на каждом шаге — кадры без исключений и с вызовами отрисовки. Внешний вид не
+  проверяет (WebGL — заглушка). Запуск: OUT_DIR=dist_dbg bun tools/build.mjs --debug && node tools/smoke_boot.mjs dist_dbg
+  Для релизной сборки (node tools/smoke_boot.mjs dist) — только запуск до меню.
+  В отладочной сборке (__DEBUG__) window.__shikaku = { SceneTree, GameState, root } — для консоли браузера и smoke.
+  Тесты hearts/levels читают ожидания из /tmp/src/shikaku_blocks-main (распаковать source/shikaku_blocks-main.zip).
+  28 тестов зелёные + smoke OK (debug и release). Сборка: game.js 1287 КБ (gzip 364 КБ).
+  Дальше: вид в браузере глазами (WebGL — первый настоящий прогон шейдеров/батчера), затем selftest, zip для Яндекса.
+- [26.12 сессия 20] ИКОНКИ БЕЗ ПОТЕРЬ И С MIPMAP (жалоба: «артефакты сжатия, в Godot края гладкие»).
+  Было: атлас icons.webp q80 (alpha_quality 80) и icons.png с палитрой 256 цветов — оба с потерями; текстура без
+  mipmap, texture_filter узлов не учитывался. В Godot иконки импортированы Lossless (compress/mode=0) с mipmaps, а
+  кнопки/иконки стоят с texture_filter = 4 (LINEAR_WITH_MIPMAPS): уменьшенные 128–256 px иконки сглаживаются.
+  Стало: tools/build_assets.py пишет атлас без потерь (WebP lossless + PNG truecolor), кадры выровнены по 32 px с
+  пустыми полосами 32 px — до 1/32 масштаба mipmap соседей не смешивает (атлас 2048×1280, webp 1,04 МБ вместо 0,25).
+  Пиксели атласа совпадают с assets/icons/*.png (сверено с учётом альфы). render.js: у картинок строится цепочка
+  mipmap (_tex_mipped), фильтр текстуры остаётся LINEAR; узлам с унаследованным texture_filter >= 3 — сэмплер
+  smp_mip (LINEAR_MIPMAP_LINEAR); после кадра bindSampler(0, null) — блок 0 общий с Phaser. sampler_tex (кадр как
+  uniform шейдера) грузится из картинки напрямую через UNPACK_SKIP_*, без canvas 2D (там альфа-умножение портило
+  полупрозрачные края). smoke_boot считает отрисовки с mipmap и проверяет сброс сэмплера.
+  Пересобрать атлас: python3 tools/build_assets.py <исходник Godot> atlas.
+  Тексты игры для сокращения — документ Pod «Тексты игры.md» (ждём решения, что убрать).
+- [26.12 сессия 21] ТЕКСТЫ СОКРАЩЕНЫ (решение пользователя по документу Pod «Тексты игры.md», цель — игра понятна без
+  знания языка). Убраны 22 фразы и их переводы en/tr; список — tools/removed_texts.txt, convert_po.py их пропускает
+  (пересборка переводов из .po их не вернёт). Что именно:
+  * Подсказки при наведении «Настройки», «Лидеры» (menu.tscn) и «Пауза» (game.tscn) — убраны tooltip_text из
+    scenes_data. NB: всплывающих подсказок в порте нет вообще, «В меню» у кнопок «домой» тоже не показывается.
+  * Обучение без слов: узел CoachLabel убран из scenes_game_game.js; в tutorial_coach.js нет caption/show_caption/
+    reason_text/hearts_text/set_rule/rule_text, hover_changed не слушается (сигнал в drag_controller остался).
+    Остались рука, отсчёты, навыки, страховка уровней 1–3, пульс кнопки подсказки. Урок сердец — только greet
+    (сердца подпрыгивают), без сообщения. Поле на уровнях 1–3 больше не сдвигается под подпись (COACH_SPACE убран,
+    _layout_board = fit_in во всю BoardArea).
+  * Правила механик: LabLevels.rule, Chapters.rule_of / intro_first / MECHANICS / RULE_LEVELS удалены; в карточках
+    «Лаборатории» строки правила нет (RULE_SIZE / RULE_H убраны). Подзаголовки «Новое: …» карточки главы остались.
+  * Ошибочный ход: сообщений нет (mistake_text удалён); числа без места подсвечивает поле, трещина и возврат блока
+    как были. Тупик после хода (_after_move, UNKNOWN) — только звук MISS.
+  * Отказ от рекламы подсказки: вместо сообщения кнопка подсказки подпрыгивает (Fx.hop).
+  Toast остался в сцене, но игра его больше не вызывает (только dismiss); «Нет ходов!» — его заглушка. Можно убрать
+  целиком, если сообщения не понадобятся.
+  Тесты: coach / game / hint / leaders_lab / win_ui переписаны под «без текста» (win_ui проверяет Toast на
+  тестовых образцах); новый tests/removed_texts.test.mjs — убранных фраз нет ни в src/, ни в en/tr.
+  29 тестов зелёные + smoke OK (debug и release). Сборка: game.js 1278 КБ (gzip 361 КБ).
+  Дальше: вид в браузере глазами (обучение без подписи — хватает ли руки), selftest, zip для Яндекса.
+- [26.12 сессия 22] «ОЦЕНИТЬ ИГРУ»: звёзды — часть кнопки (жалоба пользователя: при наведении таблетка росла, а дуга
+  звёзд стояла). В Godot RateStars — сосед RateButton в RateBox; в порте settings_panel._attach_rate_stars переносит
+  их в лицо таблетки (PillButton.face) на прежнее место (над верхом кнопки на разницу высот RateBox и RateButton,
+  48 px). Теперь звёзды растут при наведении (Desktop ×1,05), сжимаются при нажатии, отпрыгивают и тускнеют вместе
+  с кнопкой; касание/наведение на звезду — касание кнопки (_rate_has_point подменяет rate_button._has_point).
+  tests/settings_panel.test.mjs: +6 проверок (звёзды в лице, наведение, нажатие, попадание касания). 29 тестов
+  зелёные, smoke OK. Сборка: game.js 1279 КБ (gzip 362 КБ).
+- [26.12 сессия 23] ТОРМОЗА НА iPHONE X + ИКОНКА. Пользователь: на iPhone X (iOS 16.7.16, Safari и Chrome) ~5 к/с,
+  у похожих игр конкурентов всё плавно. Сделано: ограничение разрешения (index.html, main.js), счётчик кадров
+  показывает размер холста (fps_meter.js), render.js — одна заливка bufferData на кадр, 4 буфера по кругу.
+  Не помогло (~5 к/с при любом качестве и разрешении => не fill rate). Подробный журнал расследования, гипотезы и
+  следующие шаги — PERF_IOS.txt (читать первым делом). Выбрана иконка «Взрыв блоков» — promo/ (README.txt).
+  Дальше: обложка 800×470 в стиле иконки; по тормозам — powerPreference, «Тест скорости» на устройстве.
+- [26.12 сессия 23, продолжение] powerPreference по умолчанию, потолок разрешения снят, разбивка кадра в счётчике
+  (src/core/perf.js, fps_meter.js; режим «без отрисовки» по касанию после низкого качества). Ждём цифры с iPhone X.
+- [26.12 16:03] ПРИЧИНА ТОРМОЗОВ НА iPHONE X НАЙДЕНА: powerPreference 'high-performance' (WebKit bug 276959). Без него
+  60 к/с на среднем качестве при полной плотности ×3. Наш JS ~2.5 мс/кадр, видеочип 11–15 мс. Детали — PERF_IOS.txt.
+- [26.12 сессия 24] НОВЫЙ POD. Pod «шикаку» теперь id vlt_oDldrzSuzxR3Jr (старый vlt_3TWTphERPeRwUo недоступен, новый
+  был пуст). Положено заново: source/shikaku_blocks_phaser-main_2026-12-26.zip (снимок GitHub main на 26.12),
+  source/shikaku_blocks-main.zip (Godot), vendor/phaser-4.2.1.tgz и vendor/eventemitter3-5.0.1.tgz (registry.npmjs.org;
+  files__upload_from_url принимает .tgz только с content_type application/octet-stream). phaser_port/ — распакованный
+  снимок GitHub main + изменения с этой сессии. Распаковка source/vendor в /tmp — как в шаге 0/1 (пути /files/pod/...).
+  ОБЛОЖКА: пользователь выбрал вариант A «Взрыв блоков» — promo/cover_800x470_notext.png, подробности в promo/README.txt.
+  КНОПКА «ЗАНОВО» — обсуждение, КОД НЕ МЕНЯЛСЯ. Проблема: «Заново» в шапке (game.js _on_restart_pressed -> _restart_same ->
+  start_level) делает hearts.reset() и hints.reset(): снова 3 сердца, бесплатная подсказка, бесплатное продолжение,
+  3 звезды. Игрок может набить ошибки, нажать «Заново» и пройти по памяти, или брать бесплатную подсказку раз за разом.
+  Тот же сброс даёт «Заново» в окне «Сердца закончились» (hearts_panel) и выход в меню с возвратом на уровень.
+  Факт для решения: у уровней единственное решение, ход в тупик не засчитывается (блок возвращается в лоток), значит
+  всё, что стоит на поле, — верно; очистка поля решать не помогает.
+  Пользователь сначала выбрал «Заново очищает поле, но не возвращает сердца и подсказки», затем спросил, в чём тогда
+  смысл кнопки. Предложено: убрать кнопку из шапки; новая попытка — только «Заново» в окне «Сердца закончились»
+  (полные сердца, но подсказки и ошибки уровня не сбрасываются) и «Переиграть» после победы; сердца/ошибки/подсказки/
+  продолжения хранить на уровень (GameState), чтобы выход в меню с возвратом их не сбрасывал. ЖДЁМ ОТВЕТА ПОЛЬЗОВАТЕЛЯ.
+  -> ОТВЕТ ПОЛУЧЕН (сессия 25): «убирай». Сделано — см. запись сессии 25.
+- [26.12 18:02 сессия 25] РЕШЕНИЕ ПОЛЬЗОВАТЕЛЯ: «убирай кнопку "заново" из верхней панели». Начата реализация (план из
+  сессии 24): убрать RestartButton из шапки, сердца/ошибки/подсказки/продолжения хранить на уровень. Окружение
+  поднято (/tmp/src, /tmp/vendor), 29 тестов зелёные до изменений. Рабочая копия /tmp/work/phaser_port, итог —
+  копировать в /files/pod/phaser_port. Ход работы — записи ниже.
+- [26.12 сессия 25] ГОТОВО: «Заново» убрано из верхней панели, попытка уровня живёт до победы.
+  Что изменено (6 файлов + 1 новый тест; патч к GitHub main от 26.12 — /files/pod/patches/
+  session25_restart_removed_from_top_bar.patch, `git apply -p1` проверен на снимке source/shikaku_blocks_phaser-main_2026-12-26.zip):
+  * src/scenes_data/scenes_game_game.js — узел RestartButton заменён пустым TopBarSpacer (Control 96×96, mouse_filter 2),
+    чтобы заголовок остался по центру; ext 6_restart убран. ПРАВКА РУКАМИ поверх tscn2js.py (как CoachLabel в сессии 21) —
+    при перегенерации из game.tscn повторить (в шапке файла записано). Иконка restart.png остаётся: её берут «Переиграть»
+    (окно победы) и «Заново» в окне сердец.
+  * src/scripts/hearts.js — to_record(), restore(rec) (сердец не больше текущего предела флагов), new_attempt() (полные
+    сердца, revives=0, free_used=false, ошибки остаются).
+  * src/autoload/game_state.js — attempts: Map 'l:<уровень>' | 'd:<дата>' -> {left, mistakes, revives, free_used, hints};
+    attempt_of / save_attempt / clear_attempt / load_attempts; файл Storage 'attempts.cfg' (localStorage, ТОЛЬКО локально,
+    в облачное сохранение и SAVE_VERSION не входит); не больше ATTEMPTS_MAX=30 (старые вытесняются), задача дня — только
+    последняя дата; reset_progress стирает. load_attempts зовётся в init().
+  * src/scenes/game/game.js — restart_button убран; attempt_key() ('' в «Лаборатории» — не хранится); _restore_attempt()
+    в _begin_level сразу после hearts.reset (если сердца в записи кончились — new_attempt); save_attempt() после ошибки
+    (_on_mistake), возрождения (revive) и подсказки (HintController._use); clear_attempt при победе (_on_level_complete)
+    и пропуске (skip_level). _on_restart_pressed остался — его зовёт только «Заново» в окне «Сердца закончились».
+  * src/scenes/game/hint_controller.js — _use() зовёт game.save_attempt (если есть).
+  Поведение: выход в меню/на карту и возврат, другой уровень и назад, перезагрузка страницы — поле с нуля, но сердца,
+  ошибки и взятые подсказки (бесплатная уже потрачена) те же. Сердца кончились -> «Заново» в окне или выход и возврат:
+  сердца полные, продолжения снова доступны, ошибки/подсказки остаются (звёзд 1). Победа стирает запись -> «Переиграть»
+  с нуля (3 сердца, бесплатная подсказка, до 3 звёзд). Метрика не менялась (run_end 'restart' теперь только из окна сердец).
+  Тесты: новый tests/attempts.test.mjs (20 проверок: Hearts + хранилище); tests/game.test.mjs +шапка (PauseButton,Header,
+  TopBarSpacer; заголовок по центру) и +блок «Попытка уровня» (возврат, перезагрузка, новая сцена, «Заново» в окне,
+  «В меню» после «Сердца закончились», победа стирает, «Переиграть» с нуля, задача дня, «Лаборатория»). Мутационная
+  проверка: без _restore_attempt падает 7 проверок. ИТОГ: 30 тестов зелёные, bun tools/build.mjs (game.js 1284 КБ, gzip
+  363 КБ), smoke_boot dist_dbg OK.
+  НЕ СДЕЛАНО/ИДЕИ: в Godot-исходнике кнопка осталась (правился только порт); окно сердец не говорит, что подсказки не
+  вернутся; можно добавить флаг Remote Config, если захотят A/B. Обложки с названием (ru/en/tr) — по запросу.
+- [26.12 18:20 сессия 26] НОВАЯ ЗАДАЧА ПОЛЬЗОВАТЕЛЯ: перевести игру ещё на испанский (es), португальский (pt) и
+  французский (fr) в дополнение к ru/en/tr; сделать скриншоты и видео на этих языках, как делали для ru/en/tr.
+  ПРАВИЛО (повторено пользователем): всё сделанное сразу сохранять в Pod и фиксировать в этом журнале.
+  Найдено: в Godot-исходнике скриншоты снимает tests/promo_shots.tscn, видео — tests/promo_video.tscn + tools/promo_video.py,
+  проверка — tools/promo_check.py, тексты страницы — docs/PROMO.md, docs/promo/. Ход работы — записи ниже.
+  [сессия 26, шаг 1] РЕНДЕР В ПЕСОЧНИЦЕ ВОЗМОЖЕН: headless Chromium 92 (npm chrome-aws-lambda@10.1.0 — единственный, что
+  влез в лимит загрузки 50 МБ; официальный chrome-headless-shell ~100 МБ и @sparticuz/chromium>=110 не грузятся).
+  Лежит в Pod: /files/pod/vendor/chromium92/{chromium.tar.br, swiftshader.tar.br, aws.tar.br} (brotli). Распаковка:
+    mkdir -p /tmp/chrome && cd /tmp/chrome && node -e 'const fs=require("fs"),z=require("zlib");for(const[s,d]of[["chromium.tar.br","chromium"],["swiftshader.tar.br","swiftshader.tar"]])fs.writeFileSync(d,z.brotliDecompressSync(fs.readFileSync("/files/pod/vendor/chromium92/"+s)))'
+    chmod +x chromium && mkdir -p swiftshader && tar xf swiftshader.tar -C swiftshader   # libGLESv2.so/libEGL.so ОБЯЗАТЕЛЬНО в ./swiftshader/
+  Флаги: --headless --no-sandbox --no-zygote --use-gl=swiftshader --in-process-gpu --enable-webgl --ignore-gpu-blocklist
+  --disable-dev-shm-usage  -> WebGL 2.0 (SwiftShader). Без папки swiftshader/ — «NO GL».
+  [сессия 26, шаг 2] ПЕРЕВОДЫ es/pt/fr ГОТОВЫ И ВСТРОЕНЫ В ПОРТ (30 тестов зелёные на 6 языках).
+  * Источник правды: tools/i18n_es_pt_fr.py (таблица ru-msgid -> es/pt/fr, все 113 строк Godot en.po, вкл. 22 строки
+    только Godot-версии). `python3 tools/i18n_es_pt_fr.py /tmp/src/shikaku_blocks-main/locale /files/pod/godot_locale`
+    -> /files/pod/godot_locale/{es,pt,fr}.po (готовы и для Godot: положить в locale/, добавить в project.godot
+    internationalization/locale/translations и в game_state.gd LANGUAGES). Порт: скопировать все .po в одну папку и
+    `python3 tools/convert_po.py <папка> src/i18n` -> src/i18n/{es,pt,fr}.js.
+  * pt — бразильский (você), es/fr — на «ты»; fr: неразрывный пробел перед : ! ? ; и в «…» ставит скрипт (fr_typo).
+  * Порт: src/core/i18n.js (+es,pt,fr), GameState.LANGUAGES (+es,pt,fr), HudHeader.format_score (es/pt — «12.345»,
+    fr — «12 345» с NBSP), tools/build_assets.py шрифты (+вся Latin-1 + Œœ¿¡; пересобраны public/assets/fonts/*.woff,
+    +~2 КБ), новый tools/check_glyphs.py (все символы переводов есть в шрифтах — ok).
+  * Тесты: циклы по языкам расширены до ['ru','en','tr','es','pt','fr'] (8 файлов), win_ui — образцы es/pt/fr,
+    hud_header — разряды es/pt/fr. Тест поймал pt «серия под угрозой» в 4 строки — текст укорочен.
+  [сессия 26, шаг 3, 26.12 ~19:00] ПРОМО-СЪЁМКА В БРАУЗЕРЕ — ИНСТРУМЕНТ ГОТОВ (tools/promo/, в Pod).
+  * Песочницу пересоздали: /tmp пустой -> заново шаги 1 (src+vendor) и 26/1 (chromium) по этому журналу.
+  * tools/promo/promo_page.js — порт tests/promo_shots.gd и tests/promo_video.gd (те же уровни 24/135/275/340 и 28->449,
+    тайминги, стрелка мыши, рука для вертикали, затемнение между уровнями, Audio.requested -> events.tsv).
+    tools/promo/entry.js — вход промо-сборки (игра + window.__promo). tools/promo/cdp.mjs — CDP-клиент без npm,
+    tools/promo/run.mjs — водитель (свой http-сервер dist_promo:8790, Chromium CDP 9230).
+  * Правки игры (только отладка): src/main.js — window.__shikaku += {game, scene} при DEBUG; tools/build.mjs — env ENTRY
+    (другая точка входа). Релизная сборка не меняется.
+  * Сборка и съёмка (из /tmp/work/phaser_port = копия /files/pod/phaser_port):
+      ENTRY=tools/promo/entry.js OUT_DIR=dist_promo bun tools/build.mjs --debug
+      node tools/promo/run.mjs shots --lang es,pt,fr --fmt phone   (и --fmt desktop; ~5 с на кадр)
+      node tools/promo/run.mjs video --lang es --fmt horizontal --out /tmp/promo_video   (в фоне через nohup, долго)
+  * Скорость: SwiftShader рисует кадр 1080p на HIGH ~0,5–0,6 с. Скриншоты гоняют логику без отрисовки (SceneTree.frame),
+    рисуют только 4 последних кадра. Ролик рисует каждый кадр -> ~10–15 мин на ролик.
+  * ОСТОРОЖНО: `pkill -f chromium`/`pgrep -af serve` убивают саму bash-команду (совпадение по строке) — используйте
+    `pgrep -x chromium | xargs -r kill -9`.
+  * Проверено: phone_es_1 (NIVEL 24, 7.130, «Bloques restantes: 5») — корректно.
+  [сессия 26, шаг 4] СКРИНШОТЫ es/pt/fr ГОТОВЫ: /files/pod/phaser_port/promo/shots/{phone,desktop}_{es,pt,fr}_{1..4}.png
+  (24 шт.; phone 1080×1920, desktop 1920×1080; уровни 24/135/275/340, блоков 5/7/6/7 — как Godot promo_shots).
+  Просмотрены глазами: заголовок «NIVEL/NÍVEL/NIVEAU N», счёт с разрядами (7.130 / 7 130), «Bloques/Blocos/Blocs
+  restant(e)s», шапка без «Заново». Пересъёмка: см. шаг 3 (run.mjs shots ...).
+
+=== СЕССИЯ 27 (26.12.2026, агент @ролрол): видео es/pt/fr + тексты страницы ===
+Состояние на входе: перевод es/pt/fr и 24 скриншота готовы (сессия 26); видео не сняты; tools/promo/run.mjs в Pod
+ОТСУТСТВОВАЛ (водитель сессии 26 потерялся вместе с /tmp) — написан заново.
+Сделано:
+1. tools/promo/run.mjs — водитель заново: свой http-сервер dist_promo (8790) + Chromium 92 по CDP (9230).
+   shots: node tools/promo/run.mjs shots --lang es,pt,fr --fmt phone,desktop [--only 1] [--out DIR]
+     проверено: phone_es_1 снят заново — совпадает с кадром сессии 26.
+   video: node tools/promo/run.mjs video --lang es,pt,fr --fmt horizontal,vertical --out /tmp/promo_video
+     -> /tmp/promo_video/frames_<fmt>_<lang>/f_%05d.jpg + events.tsv + meta.json, прогресс — progress_<fmt>_<lang>.txt.
+     ~0,8 с на кадр (2 ядра, SwiftShader) -> ~11 мин на ролик, 6 роликов ~1 ч 10 мин. Запуск в фоне:
+       cd /tmp/work/phaser_port && setsid nohup node tools/promo/run.mjs video ... > /tmp/promo_video/run.log 2>&1 < /dev/null &
+     (bash-вызов после этого может «упасть по таймауту» — процесс при этом живёт, проверять pgrep -f run.mjs).
+2. tools/promo/promo_video.py — копия Godot tools/promo_video.py (сборка mp4 + звук по events.tsv), поменяны только
+   пути: звуки/музыка из GODOT_SRC (/tmp/src/shikaku_blocks-main), кадры --frames /tmp/promo_video, mp4 --out promo/video.
+   --selftest проходит. Сборка: python3 tools/promo/promo_video.py --frames /tmp/promo_video --out promo/video
+3. Тексты страницы для вкладок es/pt/fr консоли: promo/STORE_TEXTS_es_pt_fr.txt (для людей) и
+   tools/promo/store_texts.py (источник + проверка как promo_check п.1–4: длины, числа/абзацы/пункты/шаги как en,
+   механики/термины/поворот/3 звезды словами перевода игры, неразрывные пробелы во fr) — «проверка: ок».
+   Названия: es «Bloques por números», pt «Blocos por números», fr «Blocs par numéros» (показать носителям).
+   В «Общем»: «Игра переведена на» + Испанский, Португальский, Французский; строка языков в комментарии разработчика.
+ДАЛЬШЕ: дождаться 6 роликов -> promo_video.py -> promo/video/*.mp4 -> посмотреть кадры -> отметить здесь.
+   [прогресс] horizontal_es.mp4 ГОТОВ -> promo/video/ (1920×1080, 832 кадра = 27,7 с, H.264 + AAC, 9,5 МБ, промахов 0,
+   звуков 58, громкость mean −18,6 dB / max −1,3 dB; --check ок). meta/events — promo/video/meta/.
+
+=== СЕССИЯ 28 (26.12.2026 ~20:15 МСК): оставшиеся 5 роликов es/pt/fr ===
+Состояние на входе: песочницу ПЕРЕСОЗДАЛИ — /tmp пустой, кадры недоснятого horizontal_pt пропали. В Pod готов только
+promo/video/horizontal_es.mp4. Окружение поднято заново (шаг 1 + сессия 26/1, копия Pod -> /tmp/work/phaser_port,
+сборка dist_promo) — заняло ~1 мин.
+Сделано:
+1. НОВЫЙ tools/promo/pipeline.sh (в Pod): по очереди снимает ролики и КАЖДЫЙ сразу собирает в mp4 и кладёт в Pod
+   (promo/video/<имя>.mp4 + meta/<имя>.{meta.json,events.tsv,build.log}), кадры удаляет. Готовые в Pod пропускает —
+   после пересоздания песочницы просто запустить заново тем же списком. Лог хода — promo/video/meta/pipeline.log (в Pod).
+2. 17:16 UTC запущен: horizontal_pt horizontal_fr vertical_es vertical_pt vertical_fr (0,63 с/кадр -> ~9 мин на ролик).
+   КАК ПРОДОЛЖИТЬ, если оборвалось: поднять окружение, `ENTRY=tools/promo/entry.js OUT_DIR=dist_promo bun tools/build.mjs --debug`,
+   `mkdir -p /tmp/promo_video && setsid nohup bash tools/promo/pipeline.sh horizontal_pt horizontal_fr vertical_es vertical_pt vertical_fr > /tmp/promo_video/pipeline.log 2>&1 < /dev/null &`
+   и смотреть promo/video/meta/pipeline.log.
+   [прогресс 17:28 UTC] horizontal_pt.mp4 ГОТОВ -> Pod promo/video/ (832 кадра = 27,7 с, 9,5 МБ, промахов 0, --check ок; кадры глазами: «NÍVEL 28», «Blocos restantes», «Super!»). Подборки кадров для проверки — promo/video/meta/qa/.
+   [прогресс 17:41 UTC] horizontal_fr.mp4 ГОТОВ -> Pod (832 кадра = 27,7 с, 9,4 МБ, промахов 0, --check ок). Дальше конвейер снимает vertical_es, vertical_pt, vertical_fr.
+   [прогресс 17:55 UTC] vertical_es.mp4 ГОТОВ -> Pod (1080×1920, 832 кадра = 27,7 с, 12,1 МБ, промахов 0, --check ок; ~0,95 с/кадр -> ~14 мин на вертикальный).
+   [прогресс 18:09 UTC] vertical_pt.mp4 ГОТОВ -> Pod (1080×1920, 832 кадра = 27,7 с, 11,9 МБ, промахов 0, --check ок). Остался vertical_fr (снимается).
+   [итог 18:23 UTC, дописано в сессии 29] vertical_fr.mp4 ГОТОВ -> Pod (1080×1920, 832 кадра = 27,7 с, промахов 0). Конвейер закончил.
+   ИТОГ СЕССИИ 28: все 6 роликов es/pt/fr в Pod promo/video/ (horizontal_/vertical_ × es/pt/fr), --check ок у всех,
+   громкость одинаковая (mean −18,6…−18,7 дБ, max −1,1…−1,4 дБ), подборки кадров — promo/video/meta/qa/sheet_*.jpg.
+   Мелочь: во fr vertical «Incroyable !» почти касается правого края экрана (не обрезано).
+
+=== СЕССИЯ 29 (26.12.2026 ~22:15 МСК): актуальные тексты страницы ru/en/tr ===
+Запрос: в консоли тексты ru/en/tr устарели («Как играть» точно). Пользователь прислал текущий ru из консоли.
+Выяснено: устарели ровно 4 строки ru — пункты «3 звезды за решение без отмен и подсказок», «Отмена хода и подсказка,
+если застрял» и шаги 4–5 «Как играть» (про отмену хода). Отмены у игрока нет с этапа 20: ход в тупик = ошибка, сжигает
+сердце, блок возвращается сам; звёзды = 3 − ошибки − подсказки (мин. 1). Сверено с кодом порта (game.js _on_dropped /
+_on_mistake / undo_last «отмены у игрока нет»; hearts.js; ysdk.js hearts=3, hearts_from_level=4; «Лаборатория» только
+в отладке). Остальное (500 уровней, 10 глав, 4×4…7×8, механики, задача дня, лидеры) верно — Godot tools/promo_check.py: 0 проблем.
+Актуальные тексты УЖЕ были в Godot docs/PROMO.md (этап 20), просто не попали в консоль. Новых формулировок не писал —
+взял дословно оттуда, чтобы все 6 языков совпадали (es/pt/fr переведены именно с этой версии).
+Сделано: promo/STORE_TEXTS_ru_en_tr.txt — все 5 полей ru/en/tr с числом знаков и пометкой, что менять
+(в консоли заменить целиком «Об игре» и «Как играть»; название, SEO и короткое описание — без изменений).
+Старые строки en/tr из консоли не видел — предполагаю те же места (тексты писались вместе); поля всё равно меняются целиком.
+
+=== СЕССИЯ 30 (27.12.2026 ~10:10 МСК): НЕМЕЦКИЙ (de) и ИТАЛЬЯНСКИЙ (it) ===
+НОВЫЙ POD «шикаку» id vlt_se8GjQoXgC4Wc5 (прежний vlt_oDldrzSuzxR3Jr недоступен, новый был ПУСТ). В песочнице — /files/pod.
+Задача пользователя: перевести игру на de и it; скриншоты и видео на этих языках (как для es/pt/fr); название, описание
+и прочие тексты для консоли Яндекс Игр. ПРАВИЛО: всё сразу сохранять в Pod и фиксировать в этом журнале.
+Положено в Pod заново (files__upload_from_url):
+  source/shikaku_blocks_phaser-main_2026-12-27.zip — снимок GitHub katabasis1/shikaku_blocks_phaser (main, = сессия 29;
+    в репозитории НЕТ promo/shots, promo/video, promo/STORE_TEXTS_*.txt — они остались в старом Pod, потеряны);
+  source/shikaku_blocks-main.zip — Godot-оригинал; vendor/phaser-4.2.1.tgz, vendor/eventemitter3-5.0.1.tgz;
+  vendor/chrome-aws-lambda-10.1.0.tgz (npm, 48 МБ) — внутри package/bin/{chromium.br, swiftshader.tar.br, aws.tar.br}.
+  phaser_port/ — распакованный снимок GitHub + правки этой сессии. Рабочая копия — /tmp/work/phaser_port.
+Окружение: /tmp/src (Godot), /tmp/vendor/node_modules/{phaser,eventemitter3} — как в шагах 0/1.
+Ход работы — записи ниже.
+- [27.12 сессия 30, шаг 1] ПЕРЕВОД de/it ГОТОВ. tools/i18n_de_it.py — таблица ru-msgid -> (de, it) на все 113 строк en.po
+  (источник правды; импортирует load_po/po_str из i18n_es_pt_fr.py). Сгенерировано: Pod godot_locale/de.po, it.po
+  (для Godot-версии) и src/i18n/de.js, it.js (convert_po.py). Подключено: core/i18n.js TABLES, GameState.LANGUAGES
+  (+de, it; остальные языки -> en как раньше), HudHeader.format_score (de, it — точка «12.345»).
+  Термины: de — «Level», «Tagesrätsel», «Serie», «Tipp», «Herz», «Feld», «Bestenliste», на «du», кавычки „?“;
+  it — «livello», «sfida del giorno» (кнопка меню/шапка — «SFIDA DI OGGI»: «SFIDA DEL GIORNO» не влезает в таблетку без
+  ужатия), «serie», «suggerimento», «cuore», «casella», «classifica», на «tu», «?» в «ёлочках», апостроф ’.
+  Глифы: check_glyphs ok (Latin-1 + „“– уже в шрифтах). Тесты: циклы языков в 9 тестах + de/it; win_ui — образцы de/it;
+  hud_header — «12.345» для de/it. Правки по тестам: de текст «Серия под угрозой» укорочен (было 4 строки);
+  settings_panel.test — ждать конец появления карточки перед замером звезды (был сбой от числа кадров, не от перевода).
+  ВСЕ 30 тестов зелёные.
+- [27.12 сессия 30, шаг 2] СКРИНШОТЫ de/it ГОТОВЫ: Pod phaser_port/promo/shots/{phone,desktop}_{de,it}_{1..4}.png (16 шт.;
+  phone 1080×1920, desktop 1920×1080; уровни 24/135/275/340). Проверены глазами (листы-превью в беседе): текст переведён,
+  счёт «7.130», ничего не обрезано. Снято: node tools/promo/run.mjs shots --lang de,it --fmt phone,desktop --out promo/shots
+  (сборка dist_promo: ENTRY=tools/promo/entry.js OUT_DIR=dist_promo bun tools/build.mjs --debug; node_modules ->
+  /tmp/vendor/node_modules; chromium — /tmp/chrome из vendor/chrome-aws-lambda-10.1.0.tgz: brotli-распаковать
+  package/bin/chromium.br -> /tmp/chrome/chromium, swiftshader.tar.br -> /tmp/chrome/swiftshader/). mc.yandex.ru в логе
+  прокси — метрика index.html, не мешает. Поправлено: promo_page.js отдавал lang: GameState.language (undefined) ->
+  TranslationServer.get_locale().
+- [27.12 сессия 30, шаг 3] ВИДЕО de/it: запущен конвейер (07:21 UTC) tools/promo/pipeline.sh horizontal_de horizontal_it
+  vertical_de vertical_it — готовые mp4 появляются в Pod phaser_port/promo/video/, лог — promo/video/meta/pipeline.log.
+  Если оборвётся — просто запустить снова теми же аргументами (готовые пропускаются).
+
+=== СЕССИЯ 31 (27.12.2026 ~10:35 МСК, «продолжи»): доснять видео de/it ===
+Состояние на входе: песочницу ПЕРЕСОЗДАЛИ (/tmp пустой) — конвейер сессии 30 умер на первом ролике (в pipeline.log только
+«horizontal_de: съёмка»), mp4 de/it в Pod нет. Перевод de/it, 16 скриншотов и promo/STORE_TEXTS_de_it.txt — в Pod, готовы.
+План: поднять окружение по журналу (шаги 0/1, сессия 30) -> сборка dist_promo -> pipeline.sh horizontal_de horizontal_it
+vertical_de vertical_it -> проверить кадры -> отметить здесь.
+- [27.12 сессия 31, 07:35 UTC] Окружение поднято за ~1 мин (команды — как в сессии 30, шаг 2; chromium из
+  vendor/chrome-aws-lambda-10.1.0.tgz: tar xzf -> package/bin/*.br -> brotli в /tmp/chrome; `./chromium --version` без флагов
+  падает «GPU process isn't usable» — это нормально, с флагами run.mjs работает). В /tmp/work/phaser_port нужен
+  `ln -sfn /tmp/vendor/node_modules node_modules`. Конвейер перезапущен: pipeline.sh horizontal_de horizontal_it vertical_de
+  vertical_it (0,64 с/кадр на horizontal). ВАЖНО: песочница пересоздаётся, когда беседа простаивает (~10 мин после ответа
+  агента) — конвейер в фоне при этом умирает. Агенту держать ход открытым (опрашивать прогресс), пока ролики не в Pod.
+- [27.12 сессия 31, ~07:40 UTC] Пока снимается видео:
+  * Все 30 тестов зелёные на текущем Pod (прогон: for t in tests/*.test.mjs; do nice -n 19 node $t; done — ~1,5 мин).
+  * public/index.html: тексты ошибки экрана загрузки (по языку браузера) были только ru/tr/en -> добавлены es, pt, fr, de, it
+    (de/fr/es/it на «du/tu/tú», pt — você; во fr NBSP перед «:»). Синтаксис проверен, smoke_boot dist — OK.
+  * РЕЛИЗНЫЙ АРХИВ ДЛЯ КОНСОЛИ ЯНДЕКСА: Pod release/shikaku_blocks_phaser_2026-12-27_de_it.zip (4,2 МБ; index.html в корне,
+    game.js, assets/). Сборка: bun tools/build.mjs (без --debug) -> dist/, проверка node tools/smoke_boot.mjs dist -> OK.
+    Zip делать python zipfile (утилиты zip в песочнице нет).
+  * ПАТЧ ДЛЯ GITHUB: Pod patches/de_it_vs_github_main_2026-12-27.patch — все правки сессий 30–31 относительно снимка
+    source/shikaku_blocks_phaser-main_2026-12-27.zip (код, тесты, инструменты, HANDOFF; /promo в репозитории в .gitignore).
+    Пересобрать: bash tools/make_patch.sh (берёт /files/pod/phaser_port, проверяет git apply --check). Применить в клоне
+    main: git apply <патч>. В песочнице нет сети — запушить может только пользователь.
+  * promo/README.txt: раздел de/it + предупреждение, что материалы ru/en/tr/es/pt/fr остались в старых Pod.
+  * Замечание: в песочнице `ls` — обёртка с длинным выводом даже в пайпе; в скриптах использовать глоб/printf.
+  [прогресс 07:47 UTC] horizontal_de.mp4 ГОТОВ -> Pod promo/video/ (1920×1080, 832 кадра = 27,7 с, H.264+AAC, 9,5 МБ, промахов 0,
+  --check ок; громкость mean −18,6 / max −1,2 дБ — как у es/pt/fr). Кадры глазами: «LEVEL 28/449», «Blöcke übrig», «Super!»,
+  «LEVEL 28 GESCHAFFT!», «PERFEKT!», «WEITER» — ok. Лист кадров: promo/video/meta/qa/sheet_horizontal_de.jpg
+  (ffmpeg -i X.mp4 -vf "fps=1/2.4,scale=480:-1,tile=4x3" -frames:v 1 sheet.jpg). Снимается horizontal_it.
+  [прогресс 07:59 UTC] horizontal_it.mp4 ГОТОВ -> Pod (1920×1080, 832 кадра = 27,7 с, 9,5 МБ, промахов 0, --check ок; mean −18,6 /
+  max −1,4 дБ). Кадры: «LIVELLO 28/449», «Blocchi rimasti», «LIVELLO 28 COMPLETATO!», «PERFETTO!», «AVANTI» — ok.
+  Лист: promo/video/meta/qa/sheet_horizontal_it.jpg. Снимается vertical_de (~13 мин), потом vertical_it.
+  [прогресс 08:14 UTC] vertical_de.mp4 ГОТОВ -> Pod (1080×1920, 832 кадра = 27,7 с, 11,9 МБ, промахов 0, --check ок; mean −18,7 /
+  max −1,4 дБ). Кадры: «LEVEL 28», «Blöcke übrig», рука-указатель, «LEVEL 28 GESCHAFFT!», «PERFEKT!», «WEITER» — ok, не обрезано.
+  Лист: promo/video/meta/qa/sheet_vertical_de.jpg (для вертикали: scale=270:-1,tile=6x2).
+- [27.12 сессия 31, 08:20 UTC, второе «продолжи»] Песочница пережила паузу между ответами (~6 мин), но съёмка vertical_it
+  в паузе почти стояла (1,77 с/кадр в среднем) — идёт дальше. Жду её, держа ход открытым.
+  [итог 08:31 UTC] vertical_it.mp4 ГОТОВ -> Pod (1080×1920, 832 кадра = 27,7 с, 12,0 МБ, промахов 0, --check ок; mean −18,7 /
+  max −1,3 дБ). Кадры: «LIVELLO 28/449», «Blocchi rimasti», «LIVELLO 28 COMPLETATO!» (почти во всю ширину, не обрезано),
+  «PERFETTO!», «AVANTI», «Rigioca il livello» — ok. Лист: promo/video/meta/qa/sheet_vertical_it.jpg. Конвейер закончил.
+ИТОГ СЕССИЙ 30–31 (de/it) — ВСЁ ГОТОВО И В POD:
+  * перевод игры de/it (src/i18n/de.js, it.js; источник tools/i18n_de_it.py; Godot — /files/pod/godot_locale/de.po, it.po);
+    экран загрузки — тексты ошибок ещё и на es/pt/fr/de/it; 30 тестов зелёные;
+  * скриншоты promo/shots/{phone,desktop}_{de,it}_{1..4}.png (16);
+  * видео promo/video/{horizontal,vertical}_{de,it}.mp4 (4), мета и листы кадров — promo/video/meta/;
+  * тексты консоли promo/STORE_TEXTS_de_it.txt (+ что поменять в «Общем»);
+  * релизный архив /files/pod/release/shikaku_blocks_phaser_2026-12-27_de_it.zip; патч для GitHub
+    /files/pod/patches/de_it_vs_github_main_2026-12-27.patch (bash tools/make_patch.sh).
+  НЕ сделано (нет доступа): загрузка в консоль Яндекс Игр, пуш в GitHub, проверка уникальности названий, вычитка носителями.
+
+=== СЕССИЯ 32 (27.12.2026 ~11:50 МСК): РУЧНОЙ ВЫБОР ЯЗЫКА В НАСТРОЙКАХ ===
+Задача пользователя: язык при запуске — по SDK (как сейчас), но в настройках нужен ручной выбор языка — выпадающий
+список в стиле игры; пункты списка — на самом этом языке («Русский», «English», «Türkçe», …). Ход работы — записи ниже.
+  [сессия 32] Записей о работе нет: песочницу пересоздали, в Pod ничего по выбору языка не попало (src не менялся).
+=== СЕССИЯ 33 (27.12.2026 ~12:06 МСК, «продолжи»): РУЧНОЙ ВЫБОР ЯЗЫКА — делаем заново ===
+Окружение поднято (шаги 0/1 + chromium из vendor/chrome-aws-lambda-10.1.0.tgz, рабочая копия /tmp/work/phaser_port).
+План: GameState.language_choice ('' = как SDK/браузер; иначе код) в settings.cfg (только на устройстве) -> новый
+src/scripts/language_picker.js (таблетка Tone.LIGHT: глобус + имя языка на нём самом + стрелка; по касанию — выпадающий
+список всех языков карточкой в стиле игры) -> строка в SettingsPanel (MainBox) -> тест tests/language_picker.test.mjs ->
+скриншоты для проверки глазами -> патч + релизный zip. Ход — записи ниже.
+=== СЕССИЯ 34 (27.12.2026 ~12:25 МСК, «продолжи»): РУЧНОЙ ВЫБОР ЯЗЫКА — третья попытка ===
+Сессия 33 правила код ТОЛЬКО в /tmp/work — всё пропало (песочница пересоздана). НОВОЕ ПРАВИЛО РАБОТЫ: правки делаются
+ПРЯМО в /files/pod/phaser_port (edit_file по файлам Pod); /tmp — только для прогона тестов/сборки (rsync из Pod в /tmp).
+Ход — записи ниже, после каждого шага.
+- [27.12 сессия 34, шаг 1] В POD: game_state.js — LANGUAGE_NAMES, language_choice/_auto_language, set_language только
+  запоминает язык SDK/браузера, _apply_language (выбор игрока важнее), choose_language(code|''), current_language(),
+  language_code(); settings.cfg поле language. analytics.js — Analytics.language_changed(was, now) -> цель 'language'
+  {language:{было:стало}}. Тестами ещё не проверено.
+- [сессия 34, шаг 2] В POD: gd/control.js — Control._translation_changed_internal + propagate_translation_changed(root)
+  по TranslationServer.changed (сброс кэша строк Label, пересчёт размеров). Рабочая копия для тестов: bash /tmp/sync.sh
+  (скрипт: cp -rL src tests tools public из Pod в /tmp/w + node_modules -> /tmp/vendor/node_modules).
+- [сессия 34, шаг 3] В POD: src/scripts/language_picker.js (LanguagePicker extends PillButton LIGHT 400×80: глобус +
+  имя языка на нём самом + стрелка; LanguageList — белая карточка 8 строк по 64, текущий — фиолетовая плашка+галочка,
+  касание мимо — закрыть; значки — StyleBoxFlat). settings_panel.js: picker создаётся в _ready, ставится в MainBox сразу
+  после Toggles (host = панель для списка), close_list в open/close/«В меню», Esc закрывает сперва список. Тесты — далее.
+- [сессия 34, шаг 4] Снимки: tools/ui_shot.mjs (В POD) — node tools/ui_shot.mjs --lang ru,de --fmt phone,desktop [--mode pause]
+  (нужна dist_promo и /tmp/chrome). phone ru: таблетка под переключателями, список под ней, всё влезает — превью в Pod
+  phaser_port/qa/language_picker/. settings_panel/menu/candy тесты зелёные.
+- [сессия 34, шаг 5] В POD: tests/language_picker.test.mjs (81 проверка, зелёный): место, подписи, список 8 языков,
+  выбор касанием, мимо/Esc, увод пальца, приоритет над SDK, settings.cfg, цель language, влезает 720×1280/2275×1280/720×1600.
+- [сессия 34, шаг 6] ВСЕ 31 ТЕСТ ЗЕЛЁНЫЕ (30 старых + language_picker) с правками control.js/game_state.js.
+- [сессия 34, шаг 7] Снимки проверены глазами: phone ru (настройки), desktop de/it, phone it (пауза: HUD «LIVELLO 1» перевёлся
+  сразу). Превью — Pod phaser_port/qa/language_picker/{phone_ru,desktop_de_it,phone_it_pause}.png. «ЛАБОРАТОРИЯ» в меню
+  остаётся по-русски — это кнопка только отладочной сборки, так задумано.
+- [сессия 34, шаг 8] ГОТОВО И В POD:
+  * релиз для консоли: release/shikaku_blocks_phaser_2026-12-27_language_picker.zip (4,2 МБ; bun tools/build.mjs ->
+    smoke_boot OK). Заменяет ..._de_it.zip (тот без выбора языка).
+  * патч для GitHub (накопительный: de/it + выбор языка): patches/de_it_language_picker_vs_github_main_2026-12-27.patch
+    (git apply --check на снимке main прошёл). make_patch.sh теперь исключает ./qa (превью-картинки).
+  ИТОГ СЕССИИ 34: ручной выбор языка сделан — таблетка «🌐 <язык> ▾» под переключателями в настройках и паузе, список из
+  8 языков на них самих, выбор сохраняется в settings.cfg на устройстве и важнее языка SDK; пока не выбирали — язык SDK.
+  Заодно исправлено: при смене языка все уже показанные тексты переводятся сразу (раньше Label держал старые строки).
+  Не сделано/на будущее: пункта «как в системе» (сбросить выбор) в списке нет — choose_language('') есть в коде, если
+  понадобится; цель Метрики 'language' нужно завести в счётчике; правки в GitHub пушит пользователь (сети нет).
+
+=== СЕССИЯ 35 (27.12.2026 ~12:50 МСК): ПОРЯДОК В ДОКУМЕНТАЦИИ ===
+Запрос: Godot-версия больше не поддерживается; её план/прогресс перенести, невыполненные пункты — делать в Phaser-версии.
+План: README.txt (вход), PLAN.txt (единый план Phaser-версии: открытое из Godot PLAN/PROGRESS + открытое порта),
+CHANGELOG.txt, docs/GODOT_LEGACY.txt (что из Godot-документации ещё в силе), журнал -> docs/log/PORT_JOURNAL.txt,
+HANDOFF.txt -> короткая инструкция «как работать», tools/setup_env.sh (окружение одной командой).
+- [сессия 35, шаг 1] В POD: tools/setup_env.sh (vendor + Godot src + Chromium + копия /tmp/w одной командой),
+  tools/sync_to_tmp.sh (Pod -> /tmp/w), tools/pod_edit.py (точечная правка файла Pod без смены objectId); ссылки в
+  build.mjs/cdp.mjs -> setup_env.sh; save_to_pod.sh помечен устаревшим.
+- [сессия 35, шаг 2] В POD: PLAN.txt — единый план (открытое из Godot PLAN/PROGRESS с прежними номерами + техника
+  порта Т1–Т7 + снятое Godot-специфичное + решения + риски).
+- [сессия 35, шаг 3] В POD: CHANGELOG.txt (из Godot CHANGELOG.md + изменения порта; номер — VERSION в analytics.js).
+
+=== СЕССИЯ 36 (27.12.2026 ~13:06 МСК, «продолжи»): ДОДЕЛАТЬ ПОРЯДОК В ДОКУМЕНТАЦИИ ===
+Осталось из плана сессии 35: README.txt, docs/GODOT_LEGACY.txt, журнал -> docs/log/PORT_JOURNAL.txt, HANDOFF.txt -> короткая
+инструкция. Шаги 1–3 сессии 35 (setup_env.sh, PLAN.txt, CHANGELOG.txt) уже в Pod. Ход — ниже.
+- [сессия 36, шаг 1] В POD: журнал HANDOFF.txt перенесён сюда — docs/log/PORT_JOURNAL.txt (новые записи о ходе работы —
+  в конец ЭТОГО файла). PORT_PLAN.txt, RUNTIME.txt, PERF_IOS.txt -> docs/. Новый HANDOFF.txt (короткая инструкция) — шаг 4.
+- [сессия 36, шаг 2] В POD: docs/godot/ — архив Godot-документов, которые ещё нужны (README, PLAN, PROGRESS, CHANGELOG, MODERATION, PROMO,
+  STYLE, DESKTOP, HANDOFF_2026-10-12, checklists_15-19) как .txt с шапкой «архив, только чтение».
+- [сессия 36, шаг 3] В POD: PLAN.txt дополнен тем, чего не хватало после сверки с Godot PLAN/PROGRESS и журналом порта:
+  замер iPhone X на высоком качестве (PERF_IOS «ОТКРЫТО»), «Общее» в консоли (ориентация/платформы/облако/теги),
+  Т8 вес (синтез sfx, атлас ×0,75), правило шейдеров 27.11, риск «GitHub отстаёт». Ссылки «Godot README» =
+  docs/godot/README.txt. docs/PORT_PLAN.txt помечен архивом (фаза 5 закрыта).
+- [сессия 36, шаг 4] В POD: docs/GODOT_LEGACY.txt — что из Godot в силе, что устарело, чем заменено; Godot zip не удалять
+  (тесты levels/hearts, промо-видео и тексты ru/en/tr берут из него); src/ — источник правды, конвертеры не перезапускать.
+- [сессия 36, шаг 5] В POD: HANDOFF.txt переписан — короткая инструкция (правила, окружение, частые операции, состояние,
+  что отдать пользователю). Шапка журнала помечена: новые записи — в конец docs/log/PORT_JOURNAL.txt.
+- [сессия 36, шаг 6] В POD: README.txt — вход в документацию (что за проект, порядок чтения, docs/, код, Pod вне phaser_port).
+- [сессия 36, шаг 7] Ссылки на старые пути поправлены (PLAN.txt, promo/README.txt, tools/promo/pipeline.sh).
+  tools/make_patch.sh: перенесённые/удалённые файлы теперь попадают в патч (снимок чистится перед копией Pod; git diff -M),
+  выходной файл — обязательный аргумент. Проверка: setup_env.sh --no-chrome (7 с) -> 31/31 тестов зелёные; bun
+  tools/build.mjs -> smoke_boot dist OK (код игры не менялся, новый архив для консоли не нужен).
+- [сессия 36, шаг 8] В POD: патч patches/de_it_language_picker_docs_vs_github_main_2026-12-27.patch (накопительный: de/it +
+  выбор языка + документация; ~0,9 МБ, из них ~0,55 МБ — docs/godot; git apply --check на снимке main прошёл).
+  ИТОГ СЕССИИ 36: документация в порядке. Вход — README.txt; правила и команды — HANDOFF.txt; план (всё невыполненное из
+  Godot + порта) — PLAN.txt; CHANGELOG.txt; docs/GODOT_LEGACY.txt + docs/godot/*.txt; журнал — этот файл.
+  Следующий шаг по плану — PLAN.txt: 21.7 покупки (первый открытый пункт кода) или заход в черновик консоли (2.2).
+
+=== СЕССИЯ 37 (27.12.2026 ~13:35 МСК, «продолжи» в НОВОМ Pod «шикаку» vlt_CvSgrwomuZegQR): ВОССТАНОВЛЕНИЕ POD + 21.7 ===
+Положение: новый Pod пустой, прежний (vlt_se8GjQoXgC4Wc5) недоступен («Pod not found»). Пользователь запушил накопительный
+патч сессии 36 в GitHub (коммит d4ee817 «plan», Т7 сделан), но перенос PORT_PLAN/RUNTIME/PERF_IOS в docs/ применился без
+удаления старых копий в корне. План: 1) поднять Pod из GitHub + vendor из npm (через загрузку по URL, в песочнице сети нет);
+2) setup_env.sh, 31 тест, сборка + smoke_boot; 3) поправить ссылки на id Pod в документации; 4) следующий пункт кода по
+PLAN.txt — 21.7 покупки (каталог в консоли заводит пользователь; код — так, чтобы магазин был скрыт без платежей).
+- [сессия 37, шаг 1] В POD: phaser_port/ — из снимка GitHub main d4ee817 (source/shikaku_blocks_phaser-main_2026-12-27_d4ee817.zip,
+  он же база для следующего патча), без дублей PORT_PLAN/RUNTIME/PERF_IOS в корне (они в docs/; патч их удалит);
+  source/shikaku_blocks-main.zip (Godot, с GitHub); vendor/phaser-4.2.1.tgz, eventemitter3-5.0.1.tgz,
+  chrome-aws-lambda-10.1.0.tgz (с registry.npmjs.org). qa/ и promo/ — только то, что было в GitHub: скриншоты/видео
+  de/it, релизные zip и старые патчи остались в недоступном Pod.
+- [сессия 37, шаг 2] Окружение: setup_env.sh (11 с) -> 31/31 тест зелёные на восстановленном Pod; bun tools/build.mjs ->
+  game.js 1319 КБ (gzip 372 КБ), smoke_boot dist OK. Chromium из vendor распакован, но `chromium --version` без флагов
+  падает (как и раньше — запускать через tools/promo/cdp.mjs с CHROME_FLAGS).
+- [сессия 37, шаг 3] В POD: tools/restore_pod.sh (новый пустой Pod -> phaser_port из снимка GitHub + setup_env; в шапке —
+  5 URL для загрузки в Pod), HANDOFF.txt раздел «Новый пустой Pod», README.txt — id нового Pod.
+- [сессия 37, шаг 4] В POD (логика 21.7 + кусок 21.6, без окна магазина): autoload/shop.js (Shop: каталог, покупка,
+  засчитать+потребить, восстановление «Без рекламы», повторный токен не засчитывается; id товаров no_ads, hints_10,
+  hearts_5); ysdk_glue.js — initPayments/loadPurchases/purchase/consume/hideBanner (ysdk.payments или getPayments);
+  ysdk.js — события catalog/pay_failed/purchases/purchase, Shop.attach после init, refresh после входа; «Без рекламы» —
+  причина no_ads у межстраничной и стики-баннера; game_state.js — сохранение v10 `shop` {no_ads, hints:[куплено,
+  потрачено], revives:[…], tokens}, слияние с облаком максимумом при любой эпохе, сброс прогресса не трогает;
+  подсказки — после бесплатных из запаса (число на кнопке = запас), сердца — HeartsPanel.Offer.STOCK вместо AD/NO_AD;
+  Метрика: purchase {id: ok|failed|restored}, hint 'stock', revive 'stock', game_ready.language {sdk, game, manual} (21.6);
+  i18n/port_texts.js — строки только порта (7 языков) + check_glyphs понимает его формат (глифы ок).
+
+=== СЕССИЯ 38 (27.12.2026 ~14:30 МСК, «продолжи»): 21.7 — ТЕСТЫ ПОКУПОК, ПОЛНЫЙ ПРОГОН, ДАЛЕЕ ОКНО МАГАЗИНА ===
+План (из итога сессии 37): 1) tests/shop.test.mjs — Shop (каталог, покупка, засчитать ровно раз, восстановление no_ads,
+повторный токен), запасы в сохранении v10 (слияние с облаком максимумом, сброс прогресса не трогает), подсказки/сердца из
+запаса; полный прогон всех тестов; 2) окно магазина + кнопка в меню (только при платежах и наших товарах в каталоге);
+3) сборка, релизный zip, патч для GitHub; 4) PLAN/CHANGELOG/HANDOFF. Ход — записи ниже, после каждого шага.
+- [сессия 38, шаг 1] Окружение: setup_env.sh --no-chrome (5 с); полный прогон 31/31 тест зелёные с правками сессии 37 (hearts_panel 96 ok).
+- [сессия 38, шаг 2] В POD: game_state.js — запасы покупок: вместо счётчиков [куплено, потрачено] (слияние максимумом теряло
+  покупку, сделанную на втором устройстве до синхронизации) журнал shop_paid {токен -> вид, сколько} + shop_spent; облако и
+  устройство: журнал — объединение, потрачено — максимум. Сохранение v10 (ещё не выпускалось): shop = {no_ads, paid: [[токен,
+  вид, сколько]…], spent: {hints, revives}}. API stock_left/spend_stock/add_stock/has_shop_token прежний.
+- [сессия 38, шаг 3] В POD: tests/shop.test.mjs (новый, 107 проверок): Shop — каталог (только наши id, порядок, мусор,
+  pay_failed), покупка (ok / отмена / без токена / чужой товар / повтор токена — не дважды, consume), «Без рекламы» (не
+  потребляется, hideBanner, причины no_ads у межстраничной и баннера, награда остаётся), восстановление при запуске;
+  запасы и сохранение v10 (мусор, предел журнала, v9 без shop), облако (две покупки на двух устройствах — обе; тот же токен —
+  раз; любая эпоха; wipe/reset не трогают); события моста в YSDK (и через опрос очереди); настоящая игра: подсказка из запаса
+  (число на кнопке, без рекламы, Метрика stock), сердце из запаса вместо рекламы, FREE остаётся бесплатным, предел важнее запаса;
+  тексты порта (7 языков, те же %d). Тест ловит поломки (4 мутации кода — от 4 до 8 FAIL). ПОЛНЫЙ ПРОГОН: 32/32 зелёные (36 с).
+
+=== СЕССИЯ 39 (27.12.2026 ~14:55 МСК, «продолжи»): 21.7 — ОКНО МАГАЗИНА И КНОПКА В МЕНЮ ===
+План (из итога сессии 38): 1) окно магазина ShopPanel (рукописная сцена scenes_data/scenes_ui_shop_panel.js — в Godot её
+нет — + scenes/ui/shop_panel.js): строка на товар (название из наших переводов, описание, «В запасе: N», кнопка цены — сумма
++ значок валюты из SDK getPriceCurrencyImage, нет значка — строка цены Яндекса; «Без рекламы» куплено — «КУПЛЕНО»),
+итог оплаты («Спасибо за покупку!» / «Покупка не прошла»), «ГОТОВО» и Esc; 2) кнопка «МАГАЗИН» в меню под «УРОВНЯМИ», видна
+только при Shop.is_open(), колонна кнопок поднимается, чтобы влезть (в отладке — и «ЛАБОРАТОРИЯ»); 3) тесты окна и меню,
+полный прогон; 4) снимки глазами (ui_shot); 5) сборка, релизный zip, патч; 6) PLAN/CHANGELOG/HANDOFF.
+- [сессия 39, итог — записан в сессии 40] Шагов в журнале нет: сессия оборвалась. По датам файлов в Pod она успела начать
+  окно магазина: scripts/price_button.js, scenes_data/scenes_ui_shop_panel.js, scenes/ui/*, scenes/menu/*, analytics.js,
+  res_index.js, scripts_index.js (12:00–12:03 UTC). Проверка этих правок — в сессии 40.
+
+=== СЕССИЯ 40 (27.12.2026 ~15:20 МСК, «продолжи»): 21.7 — ДОДЕЛАТЬ ОКНО МАГАЗИНА (НАЧАТО В 39) ===
+План: 1) окружение; разобрать, что сессия 39 оставила в Pod (diff против снимка d4ee817 + состояния сессии 38), прогон тестов;
+2) доделать ShopPanel + кнопку «МАГАЗИН» в меню; 3) тесты окна и меню, полный прогон; 4) снимки глазами (ui_shot);
+5) сборка, релизный zip, патч для GitHub; 6) PLAN/CHANGELOG/HANDOFF. Ход — записи ниже, после каждого шага.
+- [сессия 40, шаг 1] Окружение: setup_env.sh (Компьютер пересоздан). Разбор сессии 39 по diff с d4ee817: в Pod уже есть
+  scripts/price_button.js (PriceButton: сумма + значок валюты из SDK, CurrencyIcon — кеш по адресу; нет значка — строка цены),
+  scenes_data/scenes_ui_shop_panel.js (рукописная сцена, карточка 640) + scenes/ui/shop_panel.js (ShopPanel: строки по
+  каталогу, «В запасе: N», «КУПЛЕНО», итог оплаты, ГОТОВО/Esc), menu.js («МАГАЗИН» под «УРОВНЯМИ» при Shop.is_open(),
+  column_layout поднимает колонну, окно из кода, _blocked учитывает окно), analytics.js (цель shop {shop: open}),
+  res_index.js/scripts_index.js (регистрация). Полный прогон: 31/32 — menu: 1 FAIL «лишние надписи» (тест не знает
+  про окно магазина в меню). Тестов на окно и кнопку нет.
+- [сессия 40, шаг 2] ОШИБКА в PriceButton (сессия 39): поле this._icon (запись CurrencyIcon) совпало с полем Button._icon
+  (значок кнопки) -> Button._icon_size() звал ic.get_size() у записи кеша -> TypeError на первом же кадре с открытым окном
+  (в браузере окно магазина роняло бы кадр). Исправлено: поле переименовано в _coin_icon (price_button.js).
+  Добавлены статики для тестов: ShopPanel.PULSE_SCALE/PULSE_TIME/OK_COLOR/FAILED_COLOR, Menu.SHOP_FADE.
+  Тесты: НОВЫЙ tests/shop_panel.test.mjs (136 проверок: строки по каталогу, иконки, цена строкой пока значок грузится,
+  сумма+значок по центру после загрузки, ошибка/нет адреса/исключение загрузчика -> строка цены, один запрос на адрес,
+  покупка с кнопки, цены выключены пока ждём, итоги ok/failed + цвета, запас и «подпрыгивание», «КУПЛЕНО», ГОТОВО/Esc,
+  итог при закрытом окне, трата запаса в игре, неполный каталог, платежи отвалились, «Меньше движения», 8 языков:
+  перевод на лету, карточка в 720×1280, название в колонке ≥ TITLE_MIN, «КУПЛЕНО» в кнопке, «ГОТОВО»).
+  menu.test.mjs: в «лишние надписи» добавлены shop_button/shop_panel; новый раздел «магазин» (+24: column_layout без/с
+  магазином и лабораторией, кнопка скрыта без платежей и при чужом каталоге, проявление, колонна без наложений, окно
+  блокирует меню и Enter, ГОТОВО, платежи отвалились, «Меньше движения», новое меню, 8 языков). menu 185/0.
+  Проверка тестов поломками (5 штук: _blocked без окна, итог при закрытом окне, зазор значка, выключение цен,
+  раскладка колонны) — каждую ловят. Ширины текста в node — приближение (0.55·size на символ): глазами — шаг 4.
+- [сессия 40, шаг 3] Глазами в Chromium (промо-сборка --debug): tools/ui_shot.mjs получил --mode shop (каталог подставлен,
+  значок валюты — кружок «Я» на холсте, data:; снимки меню, окна, «куплено»+итог, цены строкой + замеры настоящими
+  шрифтами: название в колонке, цена+значок в кнопке, «КУПЛЕНО» в рамке, карточка в экране); promo/entry.js отдаёт
+  window.__shop. Телефон 1080×1920 — 8 языков, ПК 1920×1080 — ru. ОШИБКА: it «ACQUISTATO» при 26 упиралось в рамку
+  -> ShopPanel.owned_size (OWNED_FONT 26 -> шагом 2 до OWNED_MIN 18, рамка PRICE_SIZE.x − 2·OWNED_PAD 14); тест — по ней.
+  После правки замеры: «не влезло: []» на всех 8 языках и на ПК. Самое тесное — it «+10 SUGGERIMENTI» 255/256 при 26.
+  Снимки-листы: .conversations/conv-AX6Z8XMqSN/shots/shop_*_sheet.png.
+
+=== СЕССИЯ 41 (27.12.2026 ~15:47 МСК, «продолжи»): 21.7 — ОПЛАТА НА ПОДДЕЛЬНОМ SDK, РЕЛИЗ, ПАТЧ, ДОКУМЕНТАЦИЯ ===
+План (из итога сессии 40): 1) окружение + полный прогон; 2) оплата в Chromium на релизной сборке с поддельным YaGames SDK
+(каталог -> кнопка «МАГАЗИН» -> покупка с кнопки -> запас -> трата; потребление consumePurchase; перезагрузка с
+незасчитанной покупкой -> восстановление; «Без рекламы» -> баннер скрыт), скрипт в tools/ — в Pod; 3) релизный zip в
+/files/pod/release, патч для GitHub в /files/pod/patches (удалит дубли PORT_PLAN/RUNTIME/PERF_IOS в корне);
+4) PLAN/CHANGELOG/HANDOFF. Ход — записи ниже, после каждого шага.
+- [сессия 41, шаг 1] Окружение: setup_env.sh (Компьютер пересоздан, 12 с). Полный прогон: 33/33 зелёные (36 с) — с правкой
+  «КУПЛЕНО» сессии 40 (shop_panel 136, menu 185).
+- [сессия 41, шаг 2] В POD: tools/fake_ysdk.js — поддельный YaGames SDK (платежи new/old/none, игрок с облаком, реклама,
+  лидерборды; состояние «сервера» в localStorage — переживает перезагрузку; режимы оплаты ok/cancel/hang, consume fail,
+  значок валюты по адресу) и tools/pay_e2e.mjs — оплата в headless Chromium НАСТОЯЩИМИ кликами мыши (CDP) на отладочной
+  сборке, затем релизной (минифицированная, без __shikaku: клики по координатам из отладочной, «МАГАЗИН» — с поправкой на
+  отсутствие «ЛАБОРАТОРИИ», column_layout). 49 проверок: каталог (чужой товар не показан), значок валюты с CORS — картинка,
+  без CORS — «49 YAN»; оплата +10 -> consumePurchase -> токен в облаке, цены выключены пока ждём, цели shop и purchase ok;
+  отмена -> «Покупка не прошла», failed; «Без рекламы» -> hideBannerAdv, «КУПЛЕНО», не потребляется, баннер после
+  перезапуска не показан; игра закрыта до ответа оплаты -> при запуске +5 сердец ровно раз, consume, цель restored, второй
+  перезапуск — всё ещё 5; consumePurchase упал -> после перезапуска не засчитано второй раз и потреблено; новое устройство —
+  всё из облака, без облака — «Без рекламы» из getPurchases; старый API getPayments; платежей нет — кнопки нет; исключений
+  в консоли нет (обе сборки). ИТОГ: 49/0. Снимки — qa/pay_e2e/*.jpg. Ошибок в коде игры не нашлось (падали только
+  проверки самого теста: гонка состояния SDK между страницами, формат целей Метрики, колонна без «ЛАБОРАТОРИИ» в релизе).
+  Запуск: OUT_DIR=dist_dbg bun tools/build.mjs --debug && bun tools/build.mjs && node tools/pay_e2e.mjs [--shots ПАПКА].
+- [сессия 41, шаг 3] Проверка pay_e2e мутацией: убран consumePurchase в ysdk_glue.js (только /tmp/w) -> 4 проверки
+  упали (consume при оплате, при восстановлении, после упавшего consume, в релизе); исходники возвращены sync_to_tmp.
+  РЕЛИЗ В POD: /files/pod/release/shikaku_blocks_phaser_2026-12-27_purchases.zip (4,2 МБ; game.js 1342 КБ, gzip 379 КБ;
+  VERSION 1.0.0 — не выпускалась, номер не поднят). Проверен сам архив: распакован -> smoke_boot OK, pay_e2e с REL=
+  распакованный архив — 49/0.
+- [сессия 41, шаг 4] В POD: документация. PLAN.txt — раздел 1 (33 теста + pay_e2e, размеры сборки), 21.7 [~] (код [x]
+  сессии 37–41; у пользователя: товары no_ads/hints_10/hearts_5 в консоли, цели purchase/shop, подтвердить решения
+  агента, проверка в черновике), 21.6 подпункт «язык в game_ready» [x] (сессия 37), 16.7a — новый архив, 16.1f — цели
+  purchase и shop. CHANGELOG.txt 1.0.0 — магазин (игра) и цели/товары (для команды); номер не поднят. HANDOFF.txt —
+  сессия 41, 33 теста, команда pay_e2e, состояние (архив purchases, патч). README.txt — 33 теста, pay_e2e.
+- [сессия 41, шаг 5] ПАТЧ В POD: /files/pod/patches/purchases_vs_github_main_d4ee817_2026-12-27.patch (243 КБ,
+  tools/make_patch.sh; git apply --check на снимке d4ee817 — ок). Накопительный: сессии 37–41 (покупки, язык в
+  game_ready, окно магазина, тесты, pay_e2e, restore_pod.sh, документация) + удаление дублей PORT_PLAN.txt, RUNTIME.txt,
+  PERF_IOS.txt в корне. Проверка: снимок + git apply -> diff -r с Pod (без qa/ и медиа promo) пустой; дублей в корне
+  нет. Код игры после полного прогона шага 1 (33/33) не менялся — правились только tools/ и документация.
+  ИТОГ СЕССИИ 41: пункты 1–3 из итога сессии 40 закрыты. У пользователя: git apply + push; товары в консоли; цели
+  purchase и shop в Метрике; архив purchases — в черновик и проверка покупок там (PLAN 2.1, 21.7).
+
+=== СЕССИЯ 42 (27.12.2026 ~16:10 МСК): иконки товаров для консоли, названия целей Метрики ===
+- [сессия 42, шаг 1] В POD: tools/make_shop_icons.py — иконки 256x256 PNG для окна оплаты из иконок игры (Godot
+  assets/icons: ad+slash, hint, heart, sparkle; шрифт Nunito Black): фиолетовый фон с лучами, как у иконки игры, у
+  наборов — бейдж «+10» / «+5». Итог — promo/shop_icons/{no_ads,hints_10,hearts_5}.png (~65 КБ), проверены и в
+  96 px. promo/shop_icons/CONSOLE_PRODUCTS.txt — id, названия и описания на 8 языках (из src/i18n/port_texts.js) и
+  названия целей Метрики: purchase — «Покупка: итог оплаты», shop — «Открыт магазин». PLAN 21.7 дополнен.
+  Код игры не менялся; патч сессии 41 эти файлы не содержит (войдут в следующий).
+
+=== СЕССИЯ 43 (27.12.2026 ~17:00 МСК): НОВЫЕ ЗНАЧКИ — «БЕЗ РЕКЛАМЫ», ГЛОБУС И СТРЕЛКА ВЫБОРА ЯЗЫКА ===
+Запрос: в магазине не нравится значок «Без рекламы» (зелёная кнопка ad + черта) — нарисовать перечёркнутое AD/ADS в
+кружке в стиле игры, и то же для иконки товара в консоли Яндекса; в выборе языка некрасивый глобус (кольцо + «стадион» +
+экватор из StyleBoxFlat) и неаккуратная стрелка. Pod был новым и пустым — поднят из GitHub (cbf6617) restore_pod.sh.
+План: 1) значки no_ads и globe — нейросетью по стилю иконок игры (docs/icons/PROMPTS.md Godot), вырезка, 256/192 PNG
+в art/icons/ (новый каталог исходников иконок порта); стрелка — рисуется кодом в PNG (круглые концы); 2) атлас: кадры
+порта добавляются к атласу (build_assets.py atlas + art/icons); 3) shop_panel — no_ads вместо ad+slash, LanguagePicker —
+значок-картинка globe и chevron; тесты; 4) иконка товара для консоли (make_shop_icons.py), снимки глазами;
+5) сборка, релизный zip, патч; 6) PLAN/CHANGELOG/HANDOFF. Ход — записи ниже, после каждого шага.
+- [сессия 43, шаг 0] Окружение: Pod пустой -> 5 файлов по URL из шапки restore_pod.sh, restore_pod.sh (phaser_port из
+  снимка cbf6617, vendor, godot src). Chromium — проверить при снимках.
+- [сессия 43, шаг 1] Значки. no_ads и globe — нейросеть (вложение: лист settings/music_off/home/slash/heart/trophy из
+  атласа, блок STYLE из PROMPTS.md Godot). no_ads: 1-я попытка — черта мимо центра и закрывает D; 2-я (правка той же
+  картинки) — черта по диаметру между A и D, обе буквы читаются при 72 px, прозрачный фон. Глобус: 2 варианта —
+  фиолетовая «сетка» (параллели кривые, линии вылезают за шар — отклонён) и голубой шар с зелёными материками (взят:
+  чисто читается при 40 px). Исходники 1024 RGBA -> art/icons/raw/; tools/make_port_icons.py (новый) режет как
+  cut_icons.py Godot -> art/icons/no_ads.png 256, globe.png 128; chevron.png 64 рисует кодом (INK, круглые концы).
+  build_assets.py: атлас = иконки Godot + art/icons (проверка совпадения имён); атлас 2048×1344, 42 кадра; старые 39
+  кадров попиксельно те же (сверено с пересборкой без art/icons — она байт в байт равна прежнему атласу).
+- [сессия 43, шаг 2] Пользователь (17:25 МСК, образец — чёрный значок-сетка: кольцо, меридиан, эллипс-меридиан, экватор,
+  две дуги-параллели): глобус с материками и цветной детальный НЕ нужен — нужна глобус-сетка, как раньше, только
+  аккуратнее; можно SVG. План шага: globe рисуется КОДОМ в make_port_icons.py (точная геометрия: одна толщина линий,
+  круглые концы, концы линий на осевой кольца) -> art/icons/globe.svg (векторный исходник) + globe.png 128 (растр той же
+  геометрии, 32× сглаживание), цвет INK, как стрелка; нейросетевой art/icons/raw/globe.png удалить. Дальше — пункты 3–6
+  плана сессии.
+- [сессия 43, шаг 2–3] Глобус-сетка: make_port_icons.py — globe рисуется кодом (GLOBE: линии 0.08 стороны, эллипс 0.52 Rc,
+  параллели 0.46 Rc, дуги радиуса 1.7 Rc); растр — точное расстояние до осевых линий на сетке 4096² (EDT), порог
+  полтолщины, среднее 32×32; art/icons/globe.svg — та же геометрия вектором (сверено: растр SVG ImageMagick vs PNG —
+  средняя разница альфы 3/255, только по краям). Удалены art/icons/raw/globe.png (материки) и qa/icons_s43/globes_check.png.
+  Атлас пересобран (42 кадра, размеры кадров те же — res_index.js не изменился). LanguagePicker: GlobeIcon (StyleBoxFlat)
+  убран -> atlas_icon('globe', 36) и atlas_icon('chevron', 26) (TextureRect, mipmap); стрелка без поворота, по центру
+  лицевой части, видимый правый край — на ICON_PAD; CornerIcon оставлен для галочки списка. Тесты language_picker 81/0,
+  settings_panel 122/0, shop_panel 136/0. Снимки (ui_shot phone/desktop ru/de) — сетка чистая и при 30 px (компьютер),
+  стрелка по центру; лист — qa/icons_s43/picker_globe_grid.png.
+- [сессия 43, шаг 4] Иконка товара для консоли: make_shop_icons.py берёт no_ads из art/icons (знак 204 px по центру
+  фона с лучами, без бейджа) -> promo/shop_icons/{no_ads,hints_10,hearts_5}.png (папки не было: /promo в .gitignore,
+  в GitHub и в этот Pod не попала — пересобрана). CONSOLE_PRODUCTS.txt пересобран из src/i18n/port_texts.js (id, тип,
+  название и описание на 8 языках, цели Метрики). Проверено глазами в 256 и 96 px.
+- [сессия 43, продолжение 17:45 МСК, «продолжи»] Компьютер пересоздан -> setup_env.sh (vendor, godot src, Chromium,
+  /tmp/w). Осталось по плану сессии: 5) все тесты, сборка, smoke, pay_e2e, релизный zip, патч; 6) PLAN/CHANGELOG/HANDOFF.
+- [сессия 43, шаг 5] Проверка и релиз. Все 33 теста зелёные (/tmp/w после sync). Сборка: game.js 1342 КБ (gzip 379),
+  dist 5351 КБ; атлас 2048×1344, 42 кадра (no_ads, globe, chevron есть; icons.webp = icons.png попиксельно).
+  smoke_boot dist и dist_dbg — OK; pay_e2e — 49/0 (снимок окна магазина с новым значком — qa/icons_s43/
+  shop_release_build.png). РЕЛИЗ В POD: /files/pod/release/shikaku_blocks_phaser_2026-12-27_icons.zip (4,3 МБ,
+  index.html в корне); распакованный архив: smoke OK, pay_e2e REL=rel_check 49/0. Заметка: REL в pay_e2e — путь
+  ОТНОСИТЕЛЬНО /tmp/w (path.join): абсолютный /tmp/... молча не работает -> копировать в /tmp/w/<папка>.
+- [сессия 43, шаг 6] В POD: документация. HANDOFF.txt — сессия 43, команды пересборки значков (make_port_icons.py +
+  build_assets.py atlas — проверено: art/icons/*, атлас и res_index.js воспроизводятся байт в байт) и иконок товаров
+  (make_shop_icons.py — тоже байт в байт), заметка про REL в pay_e2e, состояние (архив icons, патч против cbf6617).
+  README.txt — id Pod vlt_iNDjfxK3f93iIT, каталог art/icons/, promo/shop_icons. PLAN.txt — 21.7 [x] значок «Без рекламы»,
+  21.6 [x] глобус-сетка и стрелка, 16.7a — архив icons, архив ~4,3 МБ. CHANGELOG.txt 1.0.0 — значки (номер не поднят:
+  выпуска не было). promo/README.txt — раздел про promo/shop_icons. tools/make_patch.sh — promo/shop_icons в патч
+  принудительно (git add -f), чтобы иконки товаров не терялись с Pod. Удалены дубли PERF_IOS.txt, PORT_PLAN.txt,
+  RUNTIME.txt в корне (в GitHub cbf6617 они остались, хотя патч сессии 41 их удалял; действующие — в docs/; в корне
+  PORT_PLAN был старее).
+- [сессия 43, шаг 7] ПАТЧ В POD: /files/pod/patches/icons_vs_github_main_cbf6617_2026-12-27.patch (~7,6 МБ — почти всё
+  атлас icons.png/webp и исходник нейросети в base85; tools/make_patch.sh; git apply --check на снимке cbf6617 — ок).
+  Содержит: значки (art/icons/), атлас и res_index.js, shop_panel.js, language_picker.js, тест shop_panel,
+  build_assets.py, make_port_icons.py, make_shop_icons.py, make_patch.sh, promo/shop_icons (впервые в GitHub),
+  promo/README.txt, документацию, журнал; удаление дублей PERF_IOS/PORT_PLAN/RUNTIME в корне. make_patch.sh: база тоже
+  с promo/ (git add -f) — раньше правки promo/README.txt молча выпадали из патча. Проверка: снимок cbf6617 + git apply
+  -> diff -r с Pod (без qa/, promo/shots, promo/video) пустой. Тесты после правок документации — 33/33.
+  ИТОГ СЕССИИ 43: все пункты плана сессии закрыты. У пользователя: git apply + push; в консоли — архив icons в
+  черновик, иконки товаров из promo/shop_icons (no_ads — новая); дальше по PLAN 2.1 / 2.2.
+
+=== СЕССИЯ 44 (27.12.2026 ~18:15 МСК): ЦЕНА В МАГАЗИНЕ — НАЗВАНИЕ ВАЛЮТЫ ВМЕСТО ЗНАЧКА ===
+Запрос: поддержка Яндекса (чат разработчиков, скриншоты пользователя) подтвердила: для стоимости покупки достаточно только
+значка или только названия валюты. Пользователю больше нравится название — сделать так. Документация Яндекса: price —
+«<цена> <код валюты>» (п. 1.13.2: валюта — из SDK; 1.13.4: цифры + указание валюты; debug-панель Currency mock
+подменяет валюту — игра должна показать подмену).
+План: 1) PriceButton — только текст: строка цены из SDK (price; нет — priceValue + priceCurrencyCode), без значка и
+загрузки картинки (CurrencyIcon убрать); 2) ysdk_glue/shop — без getPriceCurrencyImage и поля currency_image;
+3) тесты shop_panel/shop/menu, ui_shot, fake_ysdk (вместо coin — подмена валюты, как Currency mock), pay_e2e;
+4) все тесты, сборка, pay_e2e, снимок окна, релизный zip, патч; 5) PLAN/CHANGELOG/HANDOFF.
+- [сессия 44, шаги 1–3] Код и тесты. src/scripts/price_button.js — PriceButton только с текстом: строка цены из SDK как
+  есть (price), иначе value + currency; CurrencyIcon (загрузка/кеш картинки) удалён; auto_translate выключен.
+  PillButton: поле min_font_k (по умолчанию MIN_FONT_K 0,75; caption_size получил параметр min_k) — PriceButton
+  ужимает длинную цену до 0,55. ysdk_glue.js — без getPriceCurrencyImage; shop.js — каталог без currency_image.
+  Тесты: shop_panel (цены текстом без значка и с замером ширины; price_text: price / value+currency / подменённая
+  валюта; «1499 YAN» ужата до 26 и влезает), shop (лишнее поле currency_image отбрасывается), menu (каталог без поля).
+  fake_ysdk.js: вместо coin — currency (подмена валюты, как Currency mock: price «<цена> <код>»); getPriceCurrencyImage
+  пишется в журнал. pay_e2e: «значок не запрашивается», цены «99/49/29 YAN» без TextureRect, старый API + «49 MOCK»;
+  сервер картинки и convert убраны. ui_shot --mode shop: без рисованной монеты; 4-й снимок — длинные цены (1499 YAN,
+  199 MOCK, 9 YAN), замер краёв текста. Ловушка: pod_edit.py с пустой заменой испортил pay_e2e (вклеил разметку) —
+  исправлено python, записано в HANDOFF.
+- [сессия 44, шаг 4] Проверка: 33/33 теста; ui_shot shop ru/de phone/desktop — «не влезло: []», обычные цены
+  «99 YAN» @32 в кнопке 168, длинные — кнопка шире (183/200), текст в ней (снимок qa/price_text_s44.png: слева
+  обычные цены, справа длинные). Сборка: game.js 1340 КБ (gzip 378), dist 5349 КБ; smoke dist/dist_dbg OK;
+  pay_e2e 49/0; в dist нет getPriceCurrencyImage. РЕЛИЗ: /files/pod/release/shikaku_blocks_phaser_2026-12-27_price_text.zip
+  — распакованный: smoke OK, pay_e2e REL=rel_check 49/0.
+- [сессия 44, шаг 5] Документация: PLAN 21.7 [x] цена текстом, 16.7a — архив price_text; CHANGELOG 1.0.0 — «цена
+  числом и названием валюты»; HANDOFF — состояние, архив, два патча, ловушка pod_edit.
+- [сессия 44, шаг 6] ПАТЧИ В POD: накопительный /files/pod/patches/price_text_vs_github_main_cbf6617_2026-12-27.patch
+  (сессии 43+44 против cbf6617, tools/make_patch.sh) и разностный price_text_after_icons_2026-12-27.patch (только
+  сессия 44 — поверх уже применённого icons_vs_github_main_cbf6617_2026-12-27.patch). Проверка: снимок cbf6617 +
+  накопительный -> diff -r с Pod пустой; снимок + icons + разностный -> то же дерево.
+  ИТОГ СЕССИИ 44: план закрыт. У пользователя: git apply (один из двух патчей) + push; архив price_text в черновик.
+- [сессия 44, продолжение 18:52 МСК, «продолжи»] Итог сессии 44 не дошёл до пользователя (последний ответ оборвался) —
+  перепроверено с нуля после пересоздания Компьютера (setup_env.sh --no-chrome): 33/33 теста; свежая сборка dist
+  совпадает с релизным price_text.zip файл в файл (index.html в корне, getPriceCurrencyImage нет), smoke OK;
+  патчи: cbf6617 + накопительный price_text_vs… == cbf6617 + icons_vs… + price_text_after_icons == Pod (без qa/,
+  promo/shots, promo/video). Проверено по документации Яндекса: портальная валюта — ян, код YAN; RUB/USD SDK не отдаёт,
+  игра показывает то, что пришло из SDK. Код не менялся.
+
+=== СЕССИЯ 45 (27.12.2026 ~19:00 МСК): ВАЛЮТА — RUB ИЗ SDK, ИСПРАВЛЕНИЕ ОШИБКИ В ДОКУМЕНТАЦИИ ===
+Запрос: пользователь показал магазин живой игры на Яндексе — цены «269 RUB», «1249 RUB». Значит, SDK отдаёт национальную
+валюту (RUB), а не только YAN. Запись выше («RUB/USD SDK не отдаёт») — ОШИБКА, не верить ей. Код игры уже верный: строка
+цены берётся из SDK как есть, поэтому покажет «269 RUB», если так пришлёт Яндекс. Документация Яндекса сейчас: базовая цена
+в рублях, цена для игрока — в валюте его страны.
+План: 1) поддельный SDK, ui_shot, pay_e2e и примеры в тестах/комментариях — RUB вместо YAN, длинные цены как у живых игр
+(1359 RUB) + запас (12 490 KZT); 2) тесты, снимок окна, сборка, pay_e2e; 3) PLAN/CHANGELOG/HANDOFF; 4) патчи заново.
+- [45.1] YAN -> RUB в примерах: tools/fake_ysdk.js (каталог 99/49/29/10 RUB), tools/pay_e2e.mjs (ждёт «99/49/29 RUB»),
+  tools/ui_shot.mjs (RUB; длинные — «12 490 KZT», «199 MOCK», «1359 RUB»), tests/shop*.test.mjs, tests/menu.test.mjs
+  (длинная цена в shop_panel.test — «12 490 KZT», ужата до 28, влезает); комментарии в price_button.js, shop_panel.js,
+  ysdk_glue.js. Логика игры не менялась. Проверки: 33/33 теста; сборка dist совпадает с release/…_price_text.zip файл в
+  файл (комментарии в сборку не попадают — архив сессии 44 годен); smoke OK; pay_e2e 49/49; ui_shot shop phone+desktop ru:
+  не влезло [] («12 490 KZT» 160 в 188 @28) -> qa/price_rub_s45.png.
+- [45.2] Документация: PLAN (21.7 — запись сессии 45), CHANGELOG («49 RUB»), HANDOFF (сессия 45: валюта — какая придёт из
+  SDK, RUB/YAN/…; архив сессии 44 годен). Патчи перезаписаны на месте (те же имена): накопительный
+  price_text_vs_github_main_cbf6617 (сессии 43–45) и price_text_after_icons (44–45); новый маленький
+  rub_after_price_text_2026-12-27.patch — для тех, кто уже применил патч сессии 44 (только сессия 45: тесты, инструменты,
+  комментарии, документы). Проверено: cbf6617 + каждый вариант == Pod (без qa/, promo/shots, promo/video).
+  Релизный архив не пересобирался: сборка совпадает с …_price_text.zip файл в файл.
+
+=== СЕССИЯ 46 (27.12.2026 ~19:55 МСК): 21.1 — tools/metrika_levels.py ===
+Запрос: «продолжи». Сессии 43–45 закрыты; по PLAN следующий пункт агента до выпуска — 21.1: выгрузка Метрики по уровням
+-> воронка, тупики, сердца, подсказки, пропуски, «трудные» уровни (на примере), сложность по решателю (Godot levels_report).
+План: 1) скрипт (stdlib, без зависимостей): fetch — API Метрики «Параметры цели» (ym:ep:eventParamsLevel1..4,
+eventsNumber/users; запасной — параметры визитов ym:s:paramsLevel*), запускать у себя (в Компьютере нет интернета);
+report — отчёт и levels.csv; demo/selftest — модель игроков с подложенными трудными уровнями; 2) levels_report.txt из
+Godot -> docs/godot/ (пакет уровней тот же, VERSION 3); 3) node-тест-обёртка; 4) документы, патч.
+- [46.1] tools/metrika_levels.py: fetch (API stat/v1/data, по 50 000 строк, accuracy=full; фильтр уровень-2 =~
+  '^(L[0-9]+|day)$'; два запроса — 3 и 4 уровня параметров; «Параметры цели» ym:ep:eventParamsLevel1..4 +
+  eventsNumber/users, при пустом ответе — параметры визитов ym:s:paramsLevel1..4 + paramsNumber/users), report, demo,
+  selftest. Признаки «трудного» против медианы соседей ±7 (только уровни, где начали >= 30): дальше не пошли (вес 2),
+  побед на попытку, пропустили, тупики, подсказки, сердца кончились, время до победы; трудный — от 2 баллов. Делятся на
+  «неожиданные» и «пики по замыслу» (решатель >= соседи + 5). docs/godot/levels_report.txt — копия из Godot.
+  Проверки: selftest 13/13 (3 подложенные ловушки 17/42/77 — первые три «неожиданных», лишних нет; пики 30, 60, 80, 90,
+  100, 110 — все выше соседей по решателю); fetch на поддельном API (localhost, страницы по 700 строк, ym:ep пусто ->
+  ym:s): 6 запросов, CSV совпал с данными строка в строку. Реальный API не проверен — в Компьютере нет сети.
+- [46.2] tests/metrika_levels.test.mjs (обёртка selftest). PLAN 21.1 [x] (А), раздел 3 — кто выгружает; HANDOFF.
+- [46.3] Пример отчёта на модели: qa/metrika_demo_s46/ (levels_report.txt, levels.csv). Полный прогон: 34/34 теста.
+  Патчи: s43-46_vs_github_main_cbf6617_2026-12-27.patch (против cbf6617, сессии 43–46) и metrika_after_s45_2026-12-27.patch
+  (поверх состояния сессии 45 — любого из трёх патчей сессии 45). Проверено: cbf6617 + полный == cbf6617 + патч сессии 45
+  + metrika_after_s45 == Pod (без qa/, promo/shots, promo/video). Игра и сборка не менялись — архив
+  release/…_price_text.zip (сессия 44) годен. Сессия 46 закрыта.
+
+=== СЕССИЯ 47 (27.12.2026 ~22:00 МСК): лидерборд серии — dailystreak вместо daily_streak ===
+Запрос: пользователь заводит лидерборды в консоли Яндекс Игр. score создался, daily_streak — нет: поле
+технического имени красное; dailystreak (без «_») консоль принимает. Просьба: поменять имя в коде, отдать архив
+для GitHub и архив для консоли. Pod был новый и пустой — поднят restore_pod.sh из GitHub main c8e1a66 (без
+chrome-aws-lambda: снимков/видео/pay_e2e в этой сессии нет).
+План: 1) YSDK.DAILY_LEADERBOARD_NAME = dailystreak (единственное место имени в коде); 2) документы с именем
+таблицы; 3) тесты, сборка, smoke; 4) релизный архив, архив исходников и патч против c8e1a66.
+- [47.1] В POD: src/autoload/ysdk.js — DAILY_LEADERBOARD_NAME 'daily_streak' -> 'dailystreak' (единственное место имени
+  в коде: отправка серии, экран лидеров и journal leaderboard_sent в сохранении берут имя отсюда). Документы с
+  именем таблицы: docs/godot/README.txt («Функции Яндекса», экран лидеров 18.3, сохранение), MODERATION.txt,
+  PROMO.txt (score — основной); docs/godot/PLAN.txt — история Godot, не трогали. CHANGELOG (1.0.0, «Для команды»:
+  лидерборды score и dailystreak), PLAN (2.2: лидерборды в консоли [x], 16.7a — новый архив, 16.3b — вкладка
+  «СЕРИЯ»), HANDOFF (сессия 47, архивы и патч). Версия не поднималась: 1.0.0 ещё не выпущена.
+- [47.2] Проверки: 34/34 теста (metrika_levels — из Pod: в /tmp/w нет docs/godot/levels_report.txt, sync_to_tmp.sh
+  docs не копирует, поэтому из /tmp/w тест падает KeyError 201 и до правки). Сборка: game.js отличается от сборки
+  c8e1a66 только строкой DAILY_LEADERBOARD_NAME:"dailystreak", остальные файлы dist совпадают; smoke OK (dist и
+  распакованный релизный архив). pay_e2e и снимки не гонялись — нет chrome-aws-lambda, а магазин не менялся.
+- [47.3] Архивы: release/shikaku_blocks_phaser_2026-12-27_dailystreak.zip (консоль, index.html в корне);
+  release/shikaku_blocks_phaser_github_2026-12-27_dailystreak.zip (исходники = GitHub c8e1a66 + сессия 47);
+  patches/dailystreak_vs_github_main_c8e1a66_2026-12-27.patch (git apply --check на c8e1a66 — ок). Сессия 47 закрыта.
+
+=== СЕССИЯ 48 (27.12.2026 ~23:30 МСК): счётчик подсказок — бесплатные + купленные ===
+Запрос: купил 10 подсказок — на кнопке 10, хотя бесплатная уровня «не взята» (ждал 11); на следующем уровне — 1,
+хотя купленных больше. Pod был новый и пустой — поднят из GitHub main b30fe41 (сессия 47) без chrome-aws-lambda.
+Причина: HintController.counter_value() показывал бесплатные уровня, а запас — только когда бесплатные кончились
+(1 бесплатная + 10 купленных = «1»; после бесплатной — «10»). Отдельно: взятые подсказки попытки живут до победы
+(сессия 25), а поле при выходе с уровня — нет; кто взял бесплатную, ушёл в меню за покупкой и вернулся, видит пустое
+поле и бесплатную уже потраченной — это по замыслу (иначе бесплатные подсказки без конца через выход), не менялось.
+- [48.1] В POD: src/scenes/game/hint_controller.js — counter_value = free_left + stock_left('hints') (запас — только
+  при YSDK.is_rewarded_available, как uses_stock; вне Яндекса — только бесплатные). src/scenes/game/game.js —
+  значок подсказки вынесен в update_hint_badge (зовёт update_hud) и обновляется по GameState.shop_changed (покупка,
+  восстановленная при запуске или из облака, видна на кнопке сразу). CHANGELOG 1.0.0 (магазин: число на кнопке).
+- [48.2] tests/shop.test.mjs, раздел 10: 1 бесплатная + 2 купленных = 3 (по shop_changed, без update_hud); новый
+  уровень 1 + 10 = 11, бесплатная -> 10 (запас не тронут), из запаса -> 9; возврат на уровень — бесплатная
+  потрачена, 9. На коде b30fe41 новые проверки падают (на кнопке 1). Полный прогон: 34/34 (metrika_levels — из
+  Pod, см. 47.2). Сборка: game.js отличается от сборки b30fe41 только этими местами; smoke OK.
+- [48.3] Архивы: release/shikaku_blocks_phaser_2026-12-27_hint_counter.zip (консоль, index.html в корне);
+  patches/hint_counter_vs_github_main_b30fe41_2026-12-27.patch (git apply --check на b30fe41). Версия не
+  поднималась: 1.0.0 ещё не выпущена.
+
+=== СЕССИЯ 49 (28.12.2026 ~00:30 МСК): поле уровня сохраняется + кнопка магазина в игре ===
+Запрос: игрок не должен терять прогресс никогда — поле (поставленные блоки) сохранять при выходе с уровня и при
+закрытии игры, при возврате продолжать с того же места; круглая кнопка магазина в верхней панели уровня справа (где в
+Godot была «Заново», сейчас пусто). Предыдущий запуск агента (без записи в журнал) делал это в /tmp — всё пропало;
+переделываем заново, ПО ШАГАМ, каждый шаг сразу в Pod + запись сюда. Реклама на подсказках: пользователь подтвердил,
+что купил «Без рекламы»; проверить по коду, отключает ли no_ads рекламу за награду.
+План: 1) поле в сохранении попытки (GameState) + восстановление в Game; 2) тесты на поле; 3) кнопка магазина в
+HUD уровня (значок тележки в атласе, окно магазина в сцене уровня); 4) тесты на кнопку; 5) сборка, smoke, архив
+для консоли, патч против GitHub b30fe41; CHANGELOG, HANDOFF.
+- [49.0] Найдено в Pod от прошлого запуска (без записи в журнал): значок art/icons/shop.png (+ raw/shop.png —
+  нейросеть, тележка в стиле pause/home), атлас public/assets/icons.* с кадром shop, tools/make_port_icons.py (shop в
+  ROUND), scenes_data/scenes_game_game.js (ShopButton в TopBarSpacer, ext 6_shop), game.js (кнопка, окно магазина,
+  _sync_shop/_on_shop_pressed/open_shop). Код был СЛОМАН: в game.js нет import load, в src/res_index.js нет
+  иконки shop -> game/scenes/shop/hud_header/win_panel/autoload тесты падали (ReferenceError: load is not defined).
+  Поля в сохранении в Pod нет вообще — пропало в /tmp.
+- [49.1] В POD: game.js — import { load } from gd/resources.js; src/res_index.js перегенерирован
+  (tools/gen_res_index.py: +shop 256×256). Тесты game 142/0, scenes 18/0, shop 112/0, hud_header, win_panel,
+  autoload, shop_panel — зелёные. Сверка значка: qa/shop_button_s49/atlas_icons.png (кадры атласа рядом с pause,
+  home, restart, settings, no_ads, hint — стиль совпадает).
+- [49.2] В POD: GameState — запись попытки + moves (засчитанные ходы [слот, x, y, w, h]) и sig (подпись уровня);
+  _moves_from_save (битый ход или > ATTEMPT_MOVES_MAX=400 — пусто), attempt_of отдаёт копию ходов. Game — следующим шагом.
+- [49.3] В POD: Board.place_block_now(block, r) — блок сразу на месте, без полёта/удара/landed (для восстановления поля).
+- [49.4] В POD: Game — save_attempt пишет moves+sig; commit_place сохраняет после каждого хода (после _after_move);
+  подсчёт хода вынесен в _count_move (ход, подсказка, восстановление); _restore_attempt возвращает ходы (подпись
+  совпала), _restore_field повторяет их тихо после Tray.setup (битый ход или поле полное — поле/лоток с нуля);
+  level_sig = FNV-1a JSON данных уровня; _begin_level: сердца кончились при непустом поле — окно сердец вместо
+  gameplay_start; «Заново» в окне сердец сначала очищает ходы.
+- [49.5] В POD: tests/attempts.test.mjs — запись с полем (moves, sig), копия ходов, мусор -> moves [] sig '', 8 видов
+  битых ходов -> пусто (остальное записи остаётся), длинная подпись отброшена, поле переживает перезагрузку. 29/0.
+- [49.6] В POD: Game._restore_attempt — подпись не та: старые ходы стираются из записи (save). tests/game.test.mjs —
+  блок «Попытка уровня» переписан под поле: каждый ход в записи; возврат с другого уровня, через секунду (без звука
+  PLACE), перезагрузка, новая сцена — те же ходы, очки, серия, лоток (размеры без учёта поворота), очередь, блоки на
+  местах (позиция, масштаб 1, число внутри); сердца кончились при непустом поле -> возврат и новая сцена: то же поле +
+  окно сердец, can_play false; «Заново» в окне -> поле/очки с нуля, сердца полные, запись без ходов; пустое поле +
+  сердца кончились -> возврат с полными; подпись другая / ход за край / ход на занятое / поле полное -> поле с нуля,
+  сердца и подсказки те же, запись без ходов; с восстановленного поля уровень проходится подсказками, победа стирает
+  попытку; задача дня — поле по ключу даты. game 169/0, attempts 29/0.
+- [49.7] Полный прогон: 34/34 (metrika_levels — из Pod, как в 47.2).
+
+=== СЕССИЯ 50 (28.12.2026 ~08:30 МСК): продолжение 49 — сборка/архив, кнопка магазина в уровне, no_ads ===
+Запрос: «продолжи» (после сессии 49, остановились на 49.7). Компьютер пересоздан, /tmp пуст. Работа — мелкими
+шагами, каждый шаг сразу в Pod + запись сюда; архив для консоли и патч обновляются по ходу, не только в конце.
+План: 1) окружение, полный прогон тестов на состоянии Pod; 2) СРАЗУ сборка + smoke + архив для консоли + патч против
+b30fe41 (состояние 49 = поле сохраняется + кнопка магазина); 3) кнопка магазина в уровне — проверка по коду (пауза,
+ввод под окном, закрытие, возврат), исправления, тесты; 4) no_ads и реклама за награду — проверка по коду;
+5) финальная сборка, архив, патч, CHANGELOG, HANDOFF.
+- [50.1] Окружение: setup_env.sh --no-chrome (chrome-aws-lambda в vendor нет — снимков и pay_e2e нет). Полный прогон
+  на состоянии Pod (49.7): 34/34 (metrika_levels — из Pod, как в 47.2).
+- [50.2] В POD (промежуточный выпуск состояния 49): сборка dist (game.js 1343 КБ, gzip 379 КБ) — smoke OK; отладочная
+  dist_dbg — полный сценарий smoke (уровень 1 подсказками до победы, карта, лидеры, альбом, пауза) OK; архив для
+  консоли release/shikaku_blocks_phaser_2026-12-28_field_save_shop.zip (распакован -> smoke OK; дальше в сессии
+  обновляется НА МЕСТЕ, cat tmp > файл); патч patches/field_save_shop_vs_github_main_b30fe41_2026-12-28.patch
+  (накопительный: сессии 48+49, git apply --check на b30fe41 ок; 8,6 МБ — бинарные атлас и значок shop).
+- [50.3] В POD: разбор кнопки магазина в уровне (game.js _sync_shop/_on_shop_pressed/open_shop, ShopPanel.closed ->
+  _on_resume) — устроено как окно паузы: paused, drag.cancel, coach.postpone, gameplay_stop; подсказка/пауза/Esc/H при
+  paused не действуют, Esc ловит само окно. Нашёл одну дыру: start_level при открытом окне прятал только окно паузы —
+  теперь и окно магазина (src/scenes/game/game.js, блок «if (this.paused)» в start_level). no_ads по коду: рекламу за
+  награду не трогает (YSDK.is_rewarded_available = is_available; show_rewarded без причины no_ads), награда — только
+  по rew_reward от Яндекса. Дальше — тесты tests/game_shop.test.mjs (новый файл).
+- [50.4] В POD: tests/game_shop.test.mjs (новый, 39 проверок, ввод через Viewport.push_input): кнопки нет без платежей;
+  каталог посреди уровня — кнопка; размер/место как у паузы зеркально, значок shop в Face (CandyButton), окно — последний
+  ребёнок; открыть с 2 блоками на поле — пауза, клик, Метрика shop open, GameplayAPI stop; под окном подсказка/пауза/H/
+  щелчки не действуют; покупка hints_10 в окне — на кнопке 10 сразу; «ГОТОВО» — поле/лоток/сердца/очки те же, подсказка
+  из запаса; Esc закрывает окно и не открывает паузу (следующий Esc — пауза); pay_failed при открытом окне; при паузе /
+  победе / окне сердец кнопка не действует; start_level при открытом окне (новая правка) и возврат — поле на месте;
+  «Без рекламы»: значок рекламы, showRewarded у моста, без rew_reward подсказки нет, с ним — есть. Проверка на мутантах:
+  без правки start_level — 3 FAIL, без ShopPanel.closed -> _on_resume — 7 FAIL. tests/shop.test.mjs §10: устаревший
+  комментарий «поле — с нуля» исправлен, добавлена проверка «2 блока на месте» при возврате (113/113).
+- [50.5] В POD (сделано в 50.4, не было записано): tools/smoke_boot.mjs — шаг отладочного сценария «магазин на уровне,
+  Esc» (g.open_shop(), окно открыто и paused; DOM-клавиша Escape — окно закрыто, paused снят, пауза не открылась).
+  dist_dbg — весь сценарий OK. Ответ игроку отдан; архив/патч в Pod на тот момент — от 50.2 (без правки start_level).
+  Продолжение («продолжи», 28.12 ~08:52): пересборка, архив НА МЕСТЕ, патч, CHANGELOG, HANDOFF.
+- [50.6] В POD: release/shikaku_blocks_phaser_2026-12-28_field_save_shop.zip перезаписан на месте (objectId тот же)
+  сборкой с правкой start_level (в game.js архива есть shop_panel.hide()); распакован -> smoke OK.
+- [50.7] В POD: CHANGELOG.txt (1.0.0: кнопка магазина на уровне, уровень продолжается с того же места, правило
+  сердец при возврате); HANDOFF.txt (сессии 49–50, 35 тестов, последний архив и накопительный патч).
+- [50.8] В POD: patches/field_save_shop_vs_github_main_b30fe41_2026-12-28.patch перезаписан на месте (objectId тот же):
+  накопительный 48–50, 20 файлов, git apply --check на b30fe41 ок, 8,6 МБ. Сессия 50 закрыта: всё в Pod, архив и
+  патч свежие. Пользователю: git apply + push; загрузить архив в консоль; глазами проверить кнопку магазина в
+  черновике (снимков нет — chrome-aws-lambda в vendor нет).
+
+=== СЕССИЯ 51 (28.12.2026, 09:45 МСК): кнопки магазина из уровня не растут при наведении; купленные сердца — «+N» ===
+Запрос пользователя: 1) магазин из меню — кнопки при наведении увеличиваются, из игры — статичные; исправить.
+2) сердца: купленные не видно (всегда три), сгорают сперва бесплатные, потом окно предлагает ОДНО из запаса. Нужно:
+справа сверху от сердец мелко «+5» / «+10» (купленный запас), при ошибке сгорает сперва купленное (+4, +3, …), и
+только когда запас кончился — бесплатные три.
+Pod был пустой (новый) — поднят из GitHub main 2f33988 («shop», 28.12 06:21 UTC = состояние сессии 50) по
+tools/restore_pod.sh; vendor с chrome-aws-lambda. Полный прогон 35 тестов на снимке: все зелёные (metrika_levels — из Pod).
+План: 1) разбор hover в окне магазина (меню vs уровень), правка, тест; 2) сердца: модель списания (сперва запас),
+«+N» в HeartsBar, окно сердец только когда кончились и запас, и бесплатные; тесты; 3) сборка, smoke, архив, патч
+против 2f33988, CHANGELOG, HANDOFF.
+- [51.1] В POD: наведение в окне магазина на уровне. Причина: в Game._ready окно магазина (сессия 48) создаётся ПОСЛЕ
+  Desktop.add_hover_all(this) — его кнопки (цены, «ГОТОВО») не получили наведения; в меню make_shop_panel идёт до
+  add_hover_all, поэтому там кнопки растут. Правка: src/scenes/game/game.js — Desktop.add_hover_all(this.shop_panel)
+  сразу после add_child. Тест — дальше (tests/game_shop.test.mjs).
+- [51.2] В POD: tests/game_shop.test.mjs §11 (50/50): окно магазина на уровне — у всех 4 кнопок (3 цены + «ГОТОВО»)
+  наведение и курсор «рука»; мышь на цену «10 подсказок» — ×1,05, ушёл на «ГОТОВО» — цена ×1, «ГОТОВО» ×1,05; ушёл с
+  окна — ×1; касание (DEVICE_ID_EMULATION) — не растёт; в меню у того же окна те же кнопки с наведением. Мутант без
+  правки 51.1 — 4 FAIL. menu 185/185.
+
+=== СЕССИЯ 52 (28.12.2026, ~10:20 МСК): продолжение 51 — купленные сердца «+N»: проверка, снимки, тест, выпуск ===
+Запрос: «продолжи» (после сессии 51). Компьютер пересоздан, /tmp пуст. В Pod на начало: 51.1–51.2 записаны; правки
+сердец (src/scripts/hearts.js — lose(from_stock); src/scenes/game/hearts_bar.js — «+N», show_stock, «пуф» −1;
+src/scenes/game/game.js — lose_heart, update_heart_stock, shop_changed; tools/ui_shot.mjs — --mode hearts) сделаны
+в 51, но не записаны в журнал — записываю как 52.0.
+План: 1) окружение, полный прогон; 2) разбор кода сердец (списание, окно сердец, восстановление попытки, задача дня);
+3) снимки --mode hearts телефон/компьютер, глазами, место «+N» (по замерам 51 «+10» заходит на плашку); 4) тест
+купленных сердец в настоящей сцене уровня; 5) версия, CHANGELOG, HANDOFF, сборка, smoke, архив, патч против 2f33988.
+- [52.0] (сделано в 51, запись задним числом) В POD: Hearts.lose(from_stock); HeartsBar — подпись Stock «+N» справа
+  сверху от последнего сердца (show_stock, stock_state, _layout_stock, «пуф» купленного — puffed(−1), искры, звук),
+  последнее бесплатное не бьётся, пока есть купленные; Game.lose_heart — сперва купленное (GameState.spend_stock
+  'revives'), Метрика heart_lost 'stock'; update_heart_stock в update_hud и по shop_changed; ui_shot --mode hearts.
+
+=== СЕССИЯ 53 (28.12.2026, ~10:51 МСК): продолжение 52 — проверка подгонки «+N», тесты, выпуск ===
+Запрос: «продолжи» (после сессии 52). Компьютер пересоздан, /tmp пуст. В Pod на начало: 51.1–51.2, 52.0 записаны;
+в 52 сделаны, но не записаны: снимки qa/hearts_stock_s52 (телефон ru «+5»/«+10» не задевают плашку, компьютер «+10» —
+зазор ~3 px до подсказки; замер 8 языков: es/pt/ru с двузначным числом блоков — «+10» на скруглённом краю плашки, es —
+даже «+5»; горизонталь «+100» — на подсказку ~14 px) и подгонка «+N» под свободное место (hearts_bar.js, game.js) —
+записываю как 52.1–52.2.
+План: 1) окружение, полный прогон тестов; 2) проверка подгонки «+N» кодом и снимками (es двузначное, «+100»
+горизонталь); 3) тесты: купленные сердца в настоящей сцене уровня + подгонка «+N»; 4) версия, CHANGELOG, HANDOFF,
+сборка, smoke, архив, патч против 2f33988.
+- [52.1] (сделано в 52, запись задним числом) В POD: снимки --mode hearts -> qa/hearts_stock_s52 (телефон/компьютер,
+  ru); замер места «+N» на 8 языках, телефон/маленький/вытянутый, 2 горизонтальных размера (скрипт был в /tmp, пропал).
+- [52.2] (сделано в 52, запись задним числом, не проверено) В POD: подгонка «+N» под свободное место: справа — до
+  кнопки подсказки, в вертикали — до видимого края плашки «Осталось блоков»; не влезает — сдвиг влево (до 45% сердца),
+  потом шрифт меньше (до 70%). Файлы: src/scenes/game/hearts_bar.js, src/scenes/game/game.js.
+- [53.1] Окружение (setup_env.sh), сборка dist_promo --debug. Тесты: 35/35 зелёные (metrika_levels — из Pod, 13 ok).
+  Разница Pod с GitHub 2f33988 — только hearts.js, hearts_bar.js, game.js, game_shop.test.mjs, ui_shot.mjs, журнал.
+- [53.2] В POD tools/ui_shot.mjs --mode hearts_fit: замер подгонки «+N» настоящими шрифтами — блоков 1…20 × запас
+  1/5/9/10/15/50/100: правый край «+N» (масштаб 1) до подсказки и видимой плашки ≥ HEART_STOCK_GAP, на сердце ≤ 45%,
+  кегль ≥ 70%. Итог: телефон 8 языков, small es/pt, desktop ru/en/tr/es, wide es/pt — 140/140 в каждом, провалов 0.
+  Теснее всего es «+100» (10 блоков): 45% на сердце, кегль 19/26, зазор 4 px; pt 22/26; ru 20/26; desktop «+100» —
+  25/26, зазор 4 px до подсказки (в альбоме от языка не зависит). Снимки qa/hearts_fit_s53/*_fit_tight.png
+  просмотрены (телефон es/pt/ru/fr, desktop ru): «+100» не задевает ни плашку, ни подсказку, читается.
+- [53.3] В POD tests/hearts_stock.test.mjs (новый, 69 ok): купленные сердца в настоящей game.tscn — ошибки настоящими
+  тупиковыми ходами, покупка в окне магазина на уровне. Нет запаса — «+N» нет; купил — «+5» сразу (вырастает), бесплатных
+  3/3; ошибка — запас 5->4, бесплатные целы, heart_lost 'stock', раздувание и «пуф» (+5 -> +4), PUFF один раз; 5 ошибок
+  — запас 0, подпись растаяла, дальше горит бесплатное; звёзды по ошибкам; при одном сердце и запасе не бьётся, запас
+  кончился — снова бьётся; «Сердца закончились» без запаса — не STOCK; вернулся с запасом — STOCK, продолжил: 1 + «+4»,
+  дальше снова сперва купленное; место «+N»: портрет — до плашки, плашка шире — левее, ещё шире — мельче (не меньше 70%),
+  совсем нет места — 70% и 45%; альбом — до подсказки; «+100»; «Меньше движения» — без роста; уровень без сердец — запас
+  цел. Проверка мутациями: купленные не первыми — 21 провал; без места (stock_room 0) — 13 провалов.
+
+=== СЕССИЯ 54 (28.12.2026, ~11:09 МСК): довести выпуск правок 51–53 до патча ===
+Запрос: «продолжи уже» — закончить: полный прогон тестов, CHANGELOG, HANDOFF, сборка + smoke, оплата e2e, архив для
+консоли, патч против GitHub main 2f33988. Версия остаётся 1.0.0 (ещё не выпущено — правки в раздел 1.0.0).
+- [54.1] Тесты: 36/36 зелёные, код выхода 0 у всех (hearts_stock 69, game_shop 50, game 169, shop 113); metrika_levels из Pod — 13 ok.
+- [54.2] Сборки: bun tools/build.mjs -> dist (game.js 1347 КБ), dist_dbg --debug; smoke_boot dist и dist_dbg — OK
+  (все шаги отладочного smoke, в т.ч. «магазин на уровне, Esc»). pay_e2e — 49/49 на dist/dist_dbg.
+- [54.3] В POD CHANGELOG.txt, раздел 1.0.0 (версия не меняется — ещё не выпущено): купленные сердца — запас сверх
+  трёх с «+N», сгорают первыми; окно «Сердца закончились» — купленное, только если запас появился потом; наведение в
+  окне магазина на уровне.
+- [54.4] В POD release/shikaku_blocks_phaser_2026-12-28_hearts_stock.zip (4.4 МБ, index.html в корне, = dist);
+  распакован в /tmp/w/rel_check — REL=rel_check pay_e2e 49/49.
+- [54.5] В POD HANDOFF.txt: сессия 54, 36 тестов, ui_shot --mode hearts/hearts_fit, сессии 51–54, новый архив,
+  GitHub main 2f33988 и патч против него.
+- [54.6] В POD patches/hearts_stock_shop_hover_vs_github_main_2f33988_2026-12-28.patch — make_patch.sh против source/…2f33988.zip, git apply --check (запись до создания: журнал входит в патч).
+- [54.7] Проверка патча: git apply на чистый 2f33988 — 9 файлов байт в байт как в Pod; на нём hearts_stock 69/69, game_shop 50/50. Сессия 54 закончена: осталось пользователю — git apply + push, загрузить архив в консоль.
+
+=== СЕССИЯ 55 (28.12.2026, ~11:45 МСК): магазин скрыт до конца обучения; «Сердца закончились» — кнопка покупки ===
+Запрос: (1) пока обучение не пройдено, магазин не показывать ни в меню, ни на уровне (сердец и рекламы ещё нет);
+(2) в окне «Сердца закончились» кроме рекламы — кнопка «купить сердца», ведёт в магазин. Цель — удобство игрока.
+Компьютер пересоздан, /tmp пуст; setup_env.sh — ok.
+План: 1) разбор кода: где кнопки магазина (меню, уровень), признак «обучение пройдено», окно сердец (hearts_panel);
+2) правка (1) + тест; 3) правка (2): кнопка в окне сердец открывает окно магазина поверх уровня, после покупки сердец
+— сразу продолжить за купленное (закрывает «известное» из 51–54) + 8 языков + тест; 4) снимки глазами;
+5) полный прогон, CHANGELOG, HANDOFF, сборка, smoke, pay_e2e, архив, патч против 2f33988 (вместе с 51–54).
+55.0 Сбой (исправлен): `python … && cat /tmp/x > файл` — python упал на проверке, а `cat` всё равно обнулил game.js
+(перенаправление до cat). Восстановлен из source/…2f33988.zip + patches/…2f33988_2026-12-28.patch (остальные файлы патча
+совпали с Pod побайтно — значит, game.js = состояние конца сессии 54). Дальше правки — только «python пишет сам после
+всех проверок».
+- [55.1] (сделано в 55, запись задним числом в 56) В POD: магазин скрыт до уровня 4 (меню и уровень), кнопка «КУПИТЬ
+  СЕРДЦА» в окне «Сердца закончились» (открывает магазин поверх уровня; после покупки — продолжить за купленное), 7 языков,
+  цель shop: hearts_out, окно сердец переключается на STOCK, если запас пришёл при открытом окне. Файлы: src/autoload/shop.js,
+  src/scenes/menu/menu.js, src/scenes/ui/hearts_panel.js, src/scenes/game/game.js, src/i18n/port_texts.js.
+  Итог 55: падают game_shop (20), menu (7), hearts_stock (2); новых тестов, снимков, сборки нет.
+
+=== СЕССИЯ 56 (28.12.2026, ~12:13 МСК): довести правки 55 до выпуска ===
+План: 1) починить падающие тесты (начальные условия: обучение пройдено); 2) новые тесты (магазин скрыт 1–3, кнопка в окне
+сердец, купил -> продолжил); 3) снимки окна сердец 8 языков; 4) CHANGELOG, HANDOFF, сборка, smoke, pay_e2e, архив, патч.
+- [56.1] В POD тесты под правки 55: падения были из-за начальных условий (прогресс — уровень 1, обучение не пройдено,
+  магазин скрыт). game_shop.test.mjs §2 — до обучения кнопки нет и окно не открывается, после (уровень 4, start_level)
+  есть, сброс прогресса — скрыта по progress_changed (54 ok); hearts_stock — прогресс 1–3 пройден в начале; menu.test.mjs
+  — прогресс 1–3 пройден, новый блок: уровень 2 — «МАГАЗИНА» нет, колонна как в menu.tscn, новое меню без него, уровень 4
+  — есть (190 ok).
+- [56.2] В POD tests/hearts_stock.test.mjs §11 «КУПИТЬ СЕРДЦА» (105 ok): shop_offered только AD/NO_AD; кнопка под
+  «Продолжить», значок тележки, не налезает, окно в экране; нажатие — окно магазина поверх уровня, shop: hearts_out;
+  закрыл без покупки — снова окно сердец; купил и закрыл — продолжил сам (1 сердце, «+4»), дальше горит купленное; запас из
+  облака при открытом окне — STOCK, кнопки нет; прогресс на обучении / нет hearts_5 в каталоге — кнопки нет; реклама
+  идёт — выключена; 8 языков влезают без ужатия. Мутации: без автопродолжения — 2 провала; is_shown без обучения —
+  game_shop 3, menu 3, hearts_stock 1.
+- [56.3] В POD tools/ui_shot.mjs --mode hearts_out: окно «Сердца закончились» (AD, с «Пропустить уровень», NO_AD) и
+  магазин поверх уровня, замер подписей настоящими шрифтами. Телефон 8 языков, компьютер ru/es/fr, маленький ru: ничего не
+  налезает, окно в экране; es «COMPRAR CORAZONES» ужата 30 -> 28 (как «ПРОПУСТИТЬ УРОВЕНЬ» в ru). Снимки — qa/hearts_out_s56.
+- [56.4] В POD CHANGELOG.txt (1.0.0: магазин после обучения, «КУПИТЬ СЕРДЦА»), HANDOFF.txt (сессия 56). Все 36 тестов
+  зелёные; сборки dist и dist_dbg — smoke OK; pay_e2e 49/49.
+- [56.5] В POD release/shikaku_blocks_phaser_2026-12-28_shop_after_tutorial.zip (index.html в корне; smoke и pay_e2e на
+  распакованном) и patches/shop_after_tutorial_buy_hearts_vs_github_main_2f33988_2026-12-28.patch (сессии 51–56 против
+  2f33988; на чистой копии файлы совпали с Pod, hearts_stock/game_shop/menu/shop зелёные). Сессия 56 закончена.
+  pay_e2e на распакованном архиве — REL=rel_check (путь относительно /tmp/w) 49/0. Патч пересобран с этой записью.
+
+=== СЕССИЯ 57 (28.12.2026, ~13:10 МСК): сердца «3 + +2» после покупки; ровная обводка «КУПЛЕНО» ===
+Pod снова новый (пустой): поднят из GitHub main 63347cb (= сессия 56). codeload-zip репозитория > 50 МБ (qa/ ~45 МБ) —
+загрузчик его не берёт, поэтому файлы по одному (raw.githubusercontent, проверка git-хешем каждого по API trees);
+qa/ и картинки promo/ не загружались (в патч не идут). База патча — source/shikaku_blocks_phaser-main_2026-12-28_63347cb.zip
+(снимок этих файлов). 36 тестов зелёные (metrika_levels — из Pod).
+План: 1) сердца: полоса показывает все жизни уровня (бесплатные + купленные): до 3 — сердцами, остальное «+N» (купил 5
+при пустых — 3 сердца и «+2», не 1 и «+4»); экономика та же; 2) «КУПЛЕНО» — найти, откуда рваная обводка, сделать ровной;
+3) тесты, снимки, сборка, архив, патч.
+- [57.1] (сделано в 57, запись задним числом) Пользователь: «почему после покупки 5 и прохождения без ошибок на следующем
+  уровне 3 и +4, а не 3 и +5?» — это была ошибка: продолжение за купленное переносило одно купленное в бесплатные сердца
+  уровня (left), а left на новом уровне снова max — несгоревшее пропадало. В POD: продолжение за купленное запас не
+  списывает и в left не переносит — попытка живёт на запасе (Hearts.on_stock, try_revive_stock, sync_stock; запись попытки
+  on_stock в GameState); полоса — все жизни попытки (Game.heart_view: до 3 сердцами, остальное «+N»; купил 5 при пустых —
+  3 и «+2», купил при одном сердце — 3 и «+3»); переход купленных в сердца — без «пуфа» (HeartsBar.show_stock quiet);
+  запас пропал из облака, пока жил на нём, — окно «Сердца закончились» (Game._on_stock_changed, _losing). Звёзды — как
+  было (продолжение = 1 звезда). Файлы: src/scripts/hearts.js, src/scenes/game/game.js, src/scenes/game/hearts_bar.js,
+  src/autoload/game_state.js; тесты attempts, shop, hearts_stock (§5, 7, 11 под новое; новый §12: купил 5, продолжил,
+  прошёл без ошибок — следующий уровень 3 и «+5»; 124 ok). tools/ui_shot.mjs: формат mini 440×794, --mode owned
+  (окно магазина с «КУПЛЕНО»), снимок рамки ×8 на mini (масштаб 0,61) — рваная, толщина скачет.
+- [57.2] Сессия продолжена (~14:10 МСК, «продолжи»): Компьютер пересоздан, setup_env.sh — ok; 36/36 тестов зелёные
+  (hearts_stock 124, shop 114, attempts 29, game_shop 54; metrika_levels из Pod 13). Дальше — ровная обводка «КУПЛЕНО».
+- [57.3] Сессия продолжена (~14:50 МСК, «продолжи, закончи целиком»): Компьютер пересоздан, setup_env.sh — ok. Правки рамки,
+  сделанные в 57.2 без записи (В POD src/gd/render_geom.js stylebox_piece: сглаживание = 1 px экрана, но не шире рамки;
+  отрезков скругления — по радиусу на экране; внешнее кольцо сглаживания от цвета рамки к прозрачному наружу (было
+  вывернуто — отсюда «шероховатость»); радиусы колец от style, без «носиков» у пилюли; src/gd/render.js _geometry(item, s)
+  — пересборка геометрии при смене масштаба; tests/stylebox_aa.test.mjs; tools/ring_measure.py), проверены: 37/37 тестов
+  зелёные (stylebox_aa 46; metrika_levels из Pod 13). Снимки --mode owned до/после (сборка от 63347cb и от Pod), замер
+  ring_measure: mini (0,61) толщина σ 0,311 -> 0,043 px, край σ 0,415 -> 0,051; ПК (0,84) 0,433 -> 0,036; телефон (1,5)
+  0,311 -> 0,032. Снимки — qa/owned_s57 (kuplenno_before_after.png — рядом ×7/×3).
+- [57.4] Проверка остальных скруглённых элементов (рамка меняет все StyleBoxFlat): ui_shot settings/pause/shop на mini и
+  phone, promo shots phone ru — сборка 63347cb против Pod. Отличия — анимация (логотип меню, фон) и доли пикселя на краях;
+  окна, кнопки, карточки магазина, поле, лоток — без артефактов (смотрел ×2–×4). Сердца глазами (mini, уровень 37): кончились
+  -> купил 5 -> «продолжить»: 3 сердца и «+2»; ошибка — «+1». game.js: устаревший комментарий _on_resume («+N на одно
+  меньше») исправлен. Нюанс, не трогал: окно сердец при предложении STOCK пишет «+1 СЕРДЦЕ» (переводы ×6).
+- [57.5] Готово. Pod -> /tmp/w: 37/37 тестов зелёные (metrika_levels из Pod 13). bun tools/build.mjs + smoke OK,
+  отладочная + pay_e2e 49/49. Архив для консоли: release/shikaku_blocks_phaser_2026-12-28_hearts_and_ring.zip. CHANGELOG
+  (1.0.0): продолжение за купленные сердца, ровные рамки. HANDOFF: сессия 57, архив, патч, ui_shot owned/mini,
+  ring_measure. Патч против 63347cb: patches/hearts_ring_vs_github_main_2026-12-28.patch (git apply --check ок).
+- [57.6] Пользователь: «доделай». Окно сердец при STOCK: подпись «СЕРДЕЦ: N» (HeartsPanel.set_stock; Game —
+  open_hearts_panel и _on_stock_changed) вместо «+1 СЕРДЦЕ»; пояснение «Продолжай с того же места на купленных сердцах»
+  (старая строка «Возьми сердце из запаса…» убрана); 7 переводов в port_texts.js, check_glyphs ok. Тесты: hearts_panel
+  96 -> 106, shop +1 (116). ui_shot hearts_out: снимок out_stock; mini × 8 языков — «не влезло: []», qa/hearts_stock_s57.
+  HANDOFF: heart_view — в Game, не в HeartsBar (исправлено).
+- [57.7] Итог сессии 57. 37/37 тестов зелёные (metrika_levels из Pod 13), сборка + smoke OK, отладочная + pay_e2e 49/49.
+  Архив для консоли пересобран: release/shikaku_blocks_phaser_2026-12-28_hearts_and_ring.zip. Патч против 63347cb
+  пересобран: patches/hearts_ring_vs_github_main_2026-12-28.patch (git apply --check ок). Открытых правок нет.
+
+=== СЕССИЯ 58 (28.12.2026, ~16:40 МСК): без предела продолжений; вибрация убрана ===
+Pod снова неполный: src/ и часть tools/ были, остальное поднято из GitHub main a52c58d (= сессия 57) по файлам
+(raw.githubusercontent, проверка git-хешем каждого по API trees): tests/ (37), src/shaders/, docs/, *.txt, нужные tools/;
+vendor/ — с npm, source/shikaku_blocks-main.zip — с codeload. public/, qa/, promo/ не загружались (в патч не идут;
+codeload-zip репозитория > 50 МБ). База патча — файлы a52c58d. 36/37 тестов зелёные (metrika_levels — нет
+tools/metrika_levels.py, к правкам не относится).
+Решение пользователя (окно «Сердца закончились» с «Продолжений на этом уровне больше нет»): «Лимит продолжений убираем,
+потому что это тупо, вибрацию убираем вообще — и на iOS, и на Android, и кнопку из меню. Нам риски на модерации не нужны».
+План: 1) продолжений без предела: флаг revive_max и предложение LIMIT убрать, продолжить за рекламу / купленные / бесплатно
+можно всегда; 2) вибрация: Audio.vibrate*, HAPTICS, GameState.vibration_on / can_vibrate, переключатель в настройках —
+убрать; 3) тесты, патч против a52c58d.
+- [58.1] В POD (предыдущий агент беседы, записано в 58.2): предел продолжений убран. src/scripts/hearts.js —
+  can_revive / try_revive(free, allow_free, revive_max = Infinity) / try_revive_stock(revive_max = Infinity): предел только
+  для сверки с эталоном Godot. src/autoload/ysdk.js — флага revive_max нет (D, FLAG_REVIVE_MAX, _revive_max, revive_max(),
+  разбор флагов, flags_seen). src/scenes/ui/hearts_panel.js — Offer без LIMIT (AD, FREE, NO_AD, STOCK = 3),
+  offer_for(ad_available, can_free). src/scenes/game/game.js — hearts_offer / revive без revive_max. Тесты attempts,
+  hearts_panel (offer_for без предела, нет «Продолжений больше нет»), hearts_stock — под новые подписи.
+- [58.2] Компьютер пересоздан, /tmp пуст: setup_env.sh --no-chrome. Все 194 файла Pod, кроме 8 правленых, сверены
+  git-хешем с a52c58d; правленые 8 загружены заново с raw.githubusercontent (a52c58d) — база патча собрана и сверена:
+  source/base_a52c58d_partial.tgz (только файлы, что есть в Pod; public/, qa/, promo/ нет). Тесты: hearts (17 bad —
+  старый порядок аргументов try_revive) и shop (падает на YSDK.revive_max) — чиню в 58.3.
+- [58.3] В POD: tests/hearts.test.mjs — R с новым порядком try_revive(free, allow_free, revive_max); строки W с
+  «можно_возродиться» = 0 (LIMIT Godot) не сверяются (4); новые проверки: LIMIT в порте нет, 20 продолжений подряд
+  (реклама / бесплатное / купленное) — все проходят, звёзд 1. tests/shop.test.mjs — вместо «предел важнее запаса»: после
+  10 продолжений за купленное снова предлагается и проходит; 6 продолжений подряд за рекламу (AD). Фраза «Продолжений на
+  этом уровне больше нет…» убрана из 7 переводов и добавлена в tools/removed_texts.txt (с ней и «Вибрация» — шаг 58.4),
+  removed_texts.test: 24 фразы. hearts ok 1347 / bad 0, shop ok 116 / bad 0.
+- [58.4] В POD: вибрация убрана целиком (решение владельца 28.12: и iOS, и Android, и переключатель — риск модерации).
+  src/autoload/audio.js — нет HAPTICS, vibration_requested, vibrate / vibrate_pattern, вызова из play(); OS не
+  импортируется. src/autoload/game_state.js — нет vibration_on, set_vibration, can_vibrate; settings.cfg без
+  vibration_on (старое значение не читается). src/gd/input.js — нет vibrate_handheld (не вызывался). src/scenes/ui/
+  settings_panel.js — %VibrationToggle из сцены Godot удаляется в _ready (free), нет VIBRATION_ON/OFF,
+  VIBRATION_PREVIEW_MS, _on_vibration_pressed; сцена (scenes_data, tscn2js) не тронута, иконки vibration_on/off в атласе
+  остались (не показываются). «Вибрация» — из 7 переводов и в tools/removed_texts.txt. Тесты: settings_panel (в строке
+  переключателей — музыка и звуки; нет API вибрации; в src нет вызовов .vibrate( / vibrate_handheld; settings.cfg без
+  vibration_on; щелчков 6), candy (CandyButton в меню 4), language_picker без изменений (старое сохранение с
+  vibration_on грузится). Из GitHub (a52c58d, хеши сверены) догружены tools/metrika_levels.py, fake_ysdk.js, ui_shot.mjs,
+  smoke_boot.mjs, pay_e2e.mjs, promo/run.mjs, promo/entry.js. 36/37 тестов: metrika_levels падает и на a52c58d — в Pod
+  нет docs/godot/levels_report.txt.
+- [58.5] В POD: из GitHub (a52c58d, хеши сверены) догружены public/ (10 файлов, 4,2 МБ), docs/godot/levels_report.txt,
+  tools/gen_res_index.py, convert_po.py, tscn2js.py, build_assets.py, check_shaders.mjs, convert_gd_data.py,
+  convert_juice.py, gdshader2js.py. tools/sync_to_tmp.sh копирует и docs/godot/levels_report.txt (для metrika_levels).
+  37/37 тестов зелёные. Сборка bun tools/build.mjs: game.js 1348 КБ (gzip 381; на a52c58d — 1352), node --check чисто;
+  в бандле нет вызовов вибрации (navigator.vibrate — только определение возможностей в самом Phaser, не вызов).
+  Архив для консоли: release/shikaku_blocks_phaser_2026-12-28_no_revive_limit_no_vibration.zip. smoke_boot / pay_e2e
+  не запускались — в Pod нет vendor/chrome-aws-lambda.
+- [58.6] В POD: CHANGELOG (1.0.0: продолжать без предела; вибрации нет), PLAN 21.2 и риски (revive_max убран), HANDOFF
+  (сессия 58, архив, база и патч). Патч против a52c58d: patches/no_revive_limit_no_vibration_vs_github_a52c58d_2026-12-28.patch
+  (git apply --check на базе a52c58d — чисто, результат совпадает с Pod побайтно). База — source/base_a52c58d_partial.tgz.
+
+=== СЕССИЯ 59 (28.12.2026, ~18:20 МСК): отметить в документации сделанное пользователем; что осталось до выпуска ===
+- [сессия 59, шаг 1] Флаги в консоли: конфиг пуст — так и надо, игра работает на значениях по умолчанию (ysdk.js, D);
+  revive_max в консоли не было — удалять нечего.
+- [сессия 59, шаг 2] В POD: PLAN.txt, HANDOFF.txt — со слов пользователя закрыты: платежи и товары no_ads / hints_10 /
+  hearts_5 в консоли, все цели Метрики, флаги getFlags, лидерборды на живой игре, полная проверка в черновике на
+  компьютере, iPhone и Android (весь PLAN 2.2, 21.10), плейтест 16.7b, скриншоты и видео es/pt/fr (у пользователя, не в
+  Pod). Проверялась сборка до сессии 58 — новый пункт 16.7c. Новый раздел PLAN 2.5 — что осталось до выпуска. Т7 —
+  на патч сессии 58. Код не менялся.
+- [сессия 59, шаг 3] В POD: PLAN.txt, HANDOFF.txt — со слов пользователя закрыто и остальное: 16.7c (архив сессии 58
+  проверен в черновике), Т7 (патч сессии 58 применён к GitHub), решения агента по покупкам (21.7) подтверждены,
+  страница игры в консоли (2.3) заполнена. До выпуска осталось только 17 — модерация и выпуск. Попутно заново внесены
+  отметки шага 2, которые потерялись при одновременной правке PLAN (заголовок, 21.7, консоль/Метрика) и HANDOFF.
+- [сессия 59, шаг 4] Решение пользователя: 22.4 (карта — корона на каждом 10-м уровне, прогресс главы в меню) — ДО
+  выпуска. В POD: PLAN 2.5 (новый пункт 22.4 с объёмом), раздел 4 (22.4 перенесён), раздел 7 (решение 28.12), HANDOFF.
+  Код ещё не менялся. В Pod нет vendor/chrome-aws-lambda — без него снимков карты и меню не будет.
+- [сессия 59, шаг 5] В POD: vendor/chrome-aws-lambda-10.1.0.tgz загружен из npm (48 МБ) — снимки и смоук снова возможны.
+
+=== СЕССИЯ 60 (28.12.2026, ~19:15 МСК): 22.4 — корона на 10-х уровнях карты, прогресс главы в меню, празднование ===
+Код короны / прогресса главы / второго залпа конфетти и тесты menu, map, win_ui, game записаны предыдущим агентом беседы
+(~16:00 UTC, файлы в Pod с этой датой), в журнал не попали — фиксирую здесь. План: догрузить tools/promo/cdp.mjs,
+promo_page.js, tools/webgl_consts.json; снимки карты и меню (ru, de, tr, …; телефон и ПК); правка короны по снимкам;
+все тесты; сборка, smoke_boot, архив; патч против a52c58d + правки сессии 58 уже в GitHub; документация.
+- [сессия 60, шаг 1] В POD: из GitHub main догружены tools/promo/cdp.mjs, tools/promo/promo_page.js, tools/webgl_consts.json.
+- [сессия 60, шаг 2] Снимки (ui_shot --mode map, режим записан в сессии 59): на ур. 10 корона задевала звёзды кружка 11
+  (верх короны с шариком −88 px от центра, звёзды кружка выше — до −74). В POD: map_path.js — CROWN_H_K 0.4 -> 0.32,
+  CROWN_BASE_K 0.36 -> 0.27, CROWN_BALL_K 0.075 -> 0.065 (верх −70); тест map (+1: корона ниже звёзд кружка выше с запасом
+  3 px) — ok 50. Снимки ru/de (13, 23) и es/fr/pt/it/tr (549: «CAPÍTULO 11 · 48/50») на телефоне и ПК — подписи
+  влезают, короны не налезают: qa/map_s60/ (36 png).
+- [сессия 60, шаг 3] 37/37 тестов; bun tools/build.mjs: game.js 1351 КБ (gzip 382), node --check чисто; smoke_boot dist
+  и dist_dbg OK; pay_e2e 49/49. В POD: release/shikaku_blocks_phaser_2026-12-28_crowns_chapter_progress.zip (11 файлов,
+  index.html в корне, распакован -> smoke OK).
+- [сессия 60, шаг 4] В POD: PLAN (шапка, 2.5: 22.4 [x], новый 22.4b — проверка в черновике; 22.4 в разделе 2 [x]),
+  HANDOFF (сессия 60), CHANGELOG 1.0.0 (короны, прогресс главы).
+- [сессия 60, шаг 5] В POD: patches/crowns_chapter_progress_vs_github_after_s58_2026-12-28.patch — против GitHub main после
+  патча сессии 58 (база: source/base_a52c58d_partial.tgz + патч сессии 58). 16 файлов: документация сессий 59–60, код
+  22.4, тесты, tools/ui_shot.mjs. git apply --check чисто, результат совпадает с Pod побайтно.
+- [сессия 60, шаг 6] Пользователь забраковал корону, нарисованную кодом («нейрослоп»). Нарисована новая — в стиле
+  иконки star (глянец, золото, янтарная обводка, рубин на ободке); оригинал 1536×1152 с прозрачным фоном —
+  Pod art_source/crown_generated_2026-12-28.png. В POD: art/icons/crown.png (166×128, уменьшение с премультипликацией)
+  и crown_locked.png (цвета к #EEE8FF на 55%); оба кадра вписаны в атлас без перестройки — свободное место (352,1376)
+  и (544,1376), остальные пиксели не тронуты; icons.webp — lossless из того же png (пиксели совпадают); icons.json +2
+  кадра; src/res_index.js перегенерирован (ICON_SIZES). build_assets.py при полной перестройке возьмёт их из
+  art/icons. map_path.js: _draw_crown — draw_texture_rect (тень — та же картинка цветом Palette.SHADE ниже на 0.03·d),
+  crown_rect(c, d): ширина 0.6·d, высота ×128/166, верх 0.66·d над центром; полигональная корона и её константы
+  удалены. Тест map переписан: низ короны выше цифры (−0.19·d), верх ниже звёзд кружка выше (+3 px; при наведении —
+  без запаса), картинки в атласе — ok 51. Снимки ru (13, 20, 23, 58), телефон и ПК — qa/map_s60/.
+  37/37 тестов, smoke_boot dist/dist_dbg OK, pay_e2e 49/49. Архив release/…_crowns_chapter_progress.zip пересобран.
+- [сессия 60, шаг 7] В POD: patches/crowns_chapter_progress_vs_github_after_s58_2026-12-28.patch пересобран (с картинками
+  короны, атласом и res_index.js; бинарные части — git binary patch); git apply --check чисто, результат = Pod побайтно.
+
+=== СЕССИЯ 61 (28.12.2026, ~20:05 МСК): корона «надета» на кружок; 22.3 до выпуска — конец главы, альбом наград, достижения ===
+Pod снова новый и пустой (vlt_PcNnM4c7CED6HS). zip репозитория > 50 МБ инструмент загрузки не берёт — phaser_port
+поднят из GitHub main 122973e («crown» = патч сессии 60 применён) по файлам: текстовые — dsbx webbrowser со сверкой
+git sha1 (fetch_github.py в корне Pod), двоичные — upload_from_url; без qa/ (кроме одного снимка), promo/source,
+art/icons/raw, promo/cover_800x470_notext.png. База патча — source/shikaku_blocks_phaser-main_2026-12-28_122973e_partial.zip
+(те же файлы). setup_env OK, 37/37 тестов зелёные.
+Просьбы пользователя: (1) корона на 10-х уровнях должна быть надета на кружок, как на голову, задняя часть скрыта
+кружком (сейчас «налеплена поверх»); (2) до выпуска сделать 22.3: завершение главы, альбом наград, достижения.
+План: корона — задняя стенка за кружком + передний обод по дуге кружка (картинки из crown.png скриптом), снимки;
+22.3 — достижения из уже сохранённого прогресса (задним числом), окно «Глава пройдена» с наградой, альбом наград
+из меню; тексты на 8 языков; тесты; сборка, архив, патч, документация.
+- [сессия 61, шаг 3] Пользователь: «всё ок, продолжи» — план прошлого ответа принят как есть (бонус +3 подсказки за главу,
+  альбом — отдельной кнопкой с кубком в меню). Песочница была пересоздана: tools/setup_env.sh, 37/37 тестов зелёные.
+  Начата правка 1 (корона «надета»): прототип частей короны из art/icons/crown.png в /tmp/proto.
+- [сессия 61, шаг 4] Песочница пересоздана ещё раз: setup_env.sh, 37/37 зелёные. Прототип tools/make_crown_parts.py (шаг 3:
+  задние зубцы + изогнутый перед) на снимке всё ещё «сидит сверху»: корона узкая и высокая, макушки кружка внутри не
+  видно, задние зубцы закрыты передом, а не кружком. Новый подход: корона ниже и шире — концы обода на краю кружка,
+  обод низкий, между передними зубцами видна макушка кружка (с его обводкой), за ней — изнанка задней стенки и задние
+  зубцы, их низ закрыт кружком. Одна картинка поверх кружка (то, что сзади и внутри круга кружка, вырезано заранее —
+  то же, что три слоя, и у полупрозрачного закрытого кружка ничего не просвечивает).
+- [сессия 61, шаг 5] Пользователь забраковал «надетую» корону (превью шага 4): «сделай просто маленькую корону над
+  кружком, не надетую на него». Подход шагов 3–4 отменён (tools/make_crown_parts.py, make_crown_worn.py удаляются).
+  Делаю: тот же рисунок crown.png, меньше, целиком над кружком (низ касается его верха), не заходит на цифру; размер —
+  наибольший, при котором не задевает звёзды кружка выше (проверка по контуру картинок, не по рамкам).
+- [сессия 61, шаг 6] Корона сделана; пользователь по ходу уточнил: «над кружочком! между короной и кружочком должно быть
+  расстояние». Итог: тот же рисунок crown / crown_locked, ширина CROWN_W = 36 px у всех кружков (и у крупного текущего;
+  было 0,6·Ø = 62), висит над кружком с просветом CROWN_LIFT = 8 px, без тени (как звёзды); под курсором ×HOVER_SCALE.
+  Чтобы корона поместилась под звёздами кружка выше (он сдвинут вбок всего на 50 px у 10, 30, 50, …), дорога от
+  коронного уровня до следующего длиннее на CROWN_GAP = 14 px (MapPath.rise), а CHAPTER_GAP 120 -> 130 (последний уровень
+  главы коронный, его корона проходит под плашкой главы и у текущего под курсором). Зазоры по контуру картинок атласа:
+  до звёзд кружка выше 5,5 px (под курсором ≥ 2), до тени плашки главы 7 px у текущего (под курсором ≥ 1).
+  Новый тест tests/map_crown.test.mjs (PNG атласа читается zlib, контуры — альфа > 26), MapPath.star_rect вынесен из
+  _draw_stars. В map.test: шаг с CROWN_GAP, rise(61), корона под курсором. 38/38 тестов зелёные. Снимки — qa/map_s61/.
+
+=== СЕССИЯ 62 (28.12.2026, ~21:50 МСК, «продолжи — окно „Глава пройдена“, альбом, достижения»): 22.3 ===
+Pod снова новый и пустой (vlt_tCyvJFPrCbcmLl). На этот раз zip репозитория (12,6 МБ) инструмент загрузки взял целиком:
+source/shikaku_blocks_phaser-main_2026-12-28_ca39693.zip (main ca39693 = сессия 61, корона над кружком), Godot zip, vendor
+(phaser, eventemitter3, chrome-aws-lambda) — по шапке tools/restore_pod.sh; restore_pod.sh отработал (15 с).
+План 22.3 (принят пользователем в сессии 61: +3 подсказки за главу, альбом — кнопка с кубком в меню):
+1) достижения и награды глав в GameState (из уже сохранённого прогресса, задним числом), без смены лидерборда;
+2) окно «Глава пройдена» после победы на последнем уровне главы: номер главы, награда +3 подсказки (в запас);
+3) альбом наград: кнопка с кубком в меню -> окно со списком глав (печати пройденных) и достижений (100 уровней,
+   50 на три звезды, серия 7 дней …); 4) тексты на 8 языков; 5) тесты; 6) сборка, smoke, архив, патч, документация.
+- [сессия 62, шаг 1] В POD: значок кнопки альбома — art/icons/album.png (256; белая леденцовая кнопка, фиолетовая медаль
+  со звездой на ленте; кубок уже у лидеров — две кнопки с кубком путали бы). Нейросеть на белом фоне (вложение —
+  лист trophy/settings/home/medal_gold/shop/crown: qa/s62/ref_sheet.png), оригинал — art_source/album_icon_raw.png;
+  фон вырезан по тёмному контуру -> art/icons/raw/album.png (круг выровнен растяжкой по ширине 2,8 %).
+  tools/make_port_icons.py: ROUND + album (no_ads/shop/globe/chevron — байт в байт прежние); атлас пересобран
+  (build_assets.py … atlas): public/assets/icons.{png,webp,json}, кадров 46.
+- [сессия 62, шаг 2] (записано в шаге 3 — агент прошлого ответа не успел) В POD: src/autoload/game_state.js — награда
+  за главу: CHAPTER_HINTS 3, токен журнала покупок 'chapter:N' (вид hints), _grant_chapters() в complete_level,
+  skip_level, при загрузке (задним числом) и при слиянии с облаком (+ shop_changed); chapters_done(level),
+  chapter_rewarded(c); album_seen (Set, только settings.cfg, ALBUM_SEEN_MAX 200) + set_album_seen(ids). Новый
+  src/scripts/album.js — Album: состояние глав (DONE / CURRENT k/длина / LOCKED), 6 достижений (levels 100/500,
+  stars 50/250, streak 7/30 — лучшая серия задачи дня), unlocked_ids / new_ids / has_new / mark_seen. Значок
+  art/icons/flame.png (raw/flame.png), make_port_icons.py, атлас пересобран — 47 кадров. Код не запускался.
+  Решения при «продолжи» без ответа: медаль на кнопке альбома, 6 достижений как в плане, цель Метрики chapter_done
+  добавить, подпись серии «ЗАДАЧ ДНЯ ПОДРЯД».
+- [сессия 62, шаг 3] (~22:50 МСК) Песочница новая: setup_env.sh OK. Дальше: тесты нового кода, окна, кнопка, тексты.
+- [сессия 62, шаг 3, итог] (записано в шаге 4 — агент прошлого ответа не успел) В POD: src/scripts/chapter_medal.js —
+  ChapterMedal, круглый медальон главы (стиль плашек глав карты): DONE — цвет главы, номер, корона сверху; CURRENT —
+  бледный, «k/длина»; LOCKED — белый полупрозрачный, замок; красная точка «новое». Общий для окна и альбома.
+  src/scenes/ui/chapter_panel.js + src/scenes_data/scenes_ui_chapter_panel.js — окно «ГЛАВА N ПРОЙДЕНА!»: медальон,
+  название главы её цветом, плашка «+3 ПОДСКАЗКИ» (нет, если награда уже была начислена раньше), «В запасе: N»,
+  ДАЛЕЕ (Enter), конфетти и золотой залп; ширина как у магазина. Не запускалось, к игре не подключено; цель Метрики
+  chapter_done в analytics.js ещё не добавлена (вызов упадёт).
+- [сессия 62, шаг 4] (~00:15 МСК 29.12) Песочница новая: setup_env.sh OK. План шага: цель chapter_done в analytics.js,
+  подключить ChapterPanel к Game (ДАЛЕЕ на последнем уровне главы / пропуск / после «Переиграть»), тесты, снимок.
+  - В POD: analytics.js — Analytics.chapter_done(chapter, rewarded) -> цель chapter_done { N: reward | again }.
+    game.js — ChapterPanel (CHAPTER_SCENE) под окном магазина; _chapter_before/_chapter_after вокруг complete_level и
+    skip_level; _chapter_pending (держится при «Переиграть» того же уровня); _on_next_pressed -> _open_chapter (окно
+    победы прячется) -> «ДАЛЕЕ» окна -> _advance (межстраничная, следующий уровень); после пропуска — окно сразу, ДАЛЕЕ ->
+    следующий уровень без межстраничной. scripts_index.js + res_index.js (gen_res_index.py). port_texts.js — «ГЛАВА %d
+    ПРОЙДЕНА!», «+%d ПОДСКАЗКИ» на 7 языков (check_glyphs OK).
+  - В POD: tests/chapter_panel.test.mjs (47 проверок, зелёный): окно после «ДАЛЕЕ» на 60, щелчок «ДАЛЕЕ» окна ->
+    межстраничная и 61; L61 и переигровка 60 при уровне 80 — окна нет; после сброса — без плашки, again, «Переиграть»
+    ждёт, Enter; пропуск 100 — окно сразу, без межстраничной; задача дня — нет; de/ru. Остальные 38 тестов зелёные.
+  - В POD: tools/ui_shot.mjs --mode chapter (+ CH_MEASURE): снимки phone ru/de, desktop, mini — всё влезает (заголовок
+    463/560 @42, de 455/560 @38; карточка 226…1054 из 1280). Снимки — в файлах беседы (shots/), не в Pod.
+    HANDOFF.txt — строка о состоянии сессии 62. 39/39 тестов.
+  - [сессия 62, шаг 4, итог] Окно главы готово и подключено. Дальше (шаг 5): окно альбома (album_panel.js + сцена,
+    ChapterMedal ×10 + 6 достижений из album.js), кнопка альбома в меню слева под лидерами с красной точкой
+    (Album.has_new / Album.mark_seen), тексты альбома на 7 языков, тесты, снимки; потом сборка, архив, патч,
+    CHANGELOG/VERSION.
+- [сессия 62, шаг 5] (~00:30 МСК 29.12) План: окно альбома (album_panel.js + сцена), кнопка в меню с красной точкой,
+  тексты альбома, тесты, снимки.
+  - В POD: src/scenes/ui/album_panel.js (AlbumPanel, AlbumBar) + src/scenes_data/scenes_ui_album_panel.js (рукописная):
+    «АЛЬБОМ», «ГЛАВЫ k/10» + 10 медальонов (2×5, d 84, названия ужимаются до 108), «ДОСТИЖЕНИЯ k/6» + 6 плиток (2×3,
+    180×150: иконка+цель, подпись до 2 строк, полоска, «v/цель»; полученное — золото), точки «новое» по Album.new_ids
+    на момент открытия, open() -> Album.mark_seen() -> сигнал seen; ГОТОВО / Esc. menu.js — AlbumButton (CandyButton,
+    album.png) под LeadersButton (зазор 16), точка badge.png (meta badge_d 34) = Album.has_new(), _blocked и
+    _unhandled_input учитывают окно, ui_nodes. scripts_index, res_index, port_texts (6 строк × 7 языков, глифы OK).
+    tests: candy (5 кнопок-конфет), menu (надписи окна альбома). 39/39 зелёные.
+  - Снимки (ui_shot --mode album, новый): названия под медальонами ужимались до 12 px (ТУМАННОСТЬ, MITTERNACHT) —
+    ВМЕСТО НИХ строка выбранной главы «ГЛАВА N · НАЗВАНИЕ» (Chapters.HEAD) под медальонами, выбор — щелчок по
+    медальону (gui_input), при открытии — текущая; выбранный крупнее (SELECT_SCALE 1.14; медальон в простом Control —
+    контейнер сбрасывает масштаб детей). tests/album_panel.test.mjs (80 проверок, зелёный).
+- [сессия 62, шаг 6] (~09:20 МСК 29.12) Песочница новая: setup_env.sh OK, 40/40 тестов. Снимки альбома (ui_shot
+  --mode album) — phone ru/de/en/es/fr/it/pt/tr, desktop ru, mini ru: всё влезает (pt «серия» ужимается до 16), окно
+  150…1130 из 1280, кнопка альбома (24,148) 96×96 под лидерами. Снимки — Pod qa/album_s62/. Дальше: VERSION/CHANGELOG,
+  сборка, smoke, pay_e2e, архив, патч, HANDOFF.
+- [сессия 62, шаг 6, итог] В POD: CHANGELOG.txt (1.0.0 ещё не выпущен — VERSION не поднят, два пункта: конец главы,
+  альбом), PLAN.txt (22.3 [x], 22.3b для пользователя), HANDOFF.txt. Сборка dist и dist_dbg, smoke_boot OK обе,
+  pay_e2e 49/49. Архив release/shikaku_blocks_phaser_2026-12-29_chapter_album.zip; патч
+  patches/chapter_album_vs_github_ca39693_2026-12-29.patch (git apply --check чисто). Сессия 62 закончена.
+
+=== СЕССИЯ 63 (29.12.2026, ~09:55 МСК): скрыть в 1.0 альбом и награду за главу (решение пользователя) ===
+План: Pod снова новый — поднять из GitHub 24e8530 (= сессия 62). Альбом (кнопка в меню, окно, достижения, красная
+точка) и награду за главу (+3 подсказки, окно «ГЛАВА N ПРОЙДЕНА!») НЕ удалять — выключить флагами в одном месте
+(src/core/features.js), чтобы в 1.1 вернуть одной правкой. Тесты альбома и окна главы — включают флаги у себя
+(код живой); новый тест — что в 1.0 их нет. CHANGELOG/PLAN/HANDOFF, сборка, архив, патч.
+- [сессия 63, шаг 1] В POD: restore_pod.sh из source/shikaku_blocks_phaser-main_2026-12-29.zip (коммит 24e8530),
+  vendor phaser/eventemitter3, source/shikaku_blocks-main.zip; без chrome-aws-lambda (--no-chrome). 40/40 тестов зелёные.
+- [сессия 63, шаг 2] В POD: src/core/features.js (Features.ALBUM, Features.CHAPTER_REWARD = false). menu.js — кнопка и
+  окно альбома только при ALBUM (иначе album_* = null; _unhandled_input проверяет null). game_state.js —
+  _grant_chapters() при выключенной награде возвращает [] (загрузка, победа, пропуск, облако). game.js — ChapterPanel
+  создаётся только при CHAPTER_REWARD (иначе chapter_panel = null), _chapter_after -> null, _on_chapter_next — проверка
+  null. Тесты: album_panel и chapter_panel включают оба флага у себя (80 и 47 — зелёные), candy — 4 кнопки-конфеты
+  без альбома, новый tests/features_v1.test.mjs (21 проверка; при флагах true — 14 FAIL, т.е. ловит). ui_shot.mjs —
+  заметка про флаги для --mode album/chapter. 41/41 зелёные.
+- [сессия 63, шаг 3] В POD: сборка dist / dist_dbg, smoke_boot OK обе, pay_e2e 49/49; снимок меню (ru, телефон) — под
+  лидерами кнопки альбома нет. CHANGELOG.txt — из 1.0.0 убраны пункты «Конец главы» и «Альбом» (текст для раздела
+  1.1.0 — ниже). PLAN.txt — сессия 63, 22.3b снят, 22.4b на новом архиве, 22.3c (вернуть в 1.1). HANDOFF.txt.
+  Архив release/shikaku_blocks_phaser_2026-12-29_v1_no_album.zip; патч
+  patches/v1_hide_album_vs_github_24e8530_2026-12-29.patch. Сессия 63 закончена.
+  Текст CHANGELOG для 1.1.0 (убран из 1.0.0, вернуть в 22.3c):
+    - Конец главы: после «ДАЛЕЕ» на последнем уровне главы (или сразу после пропуска его за рекламу) — окно «ГЛАВА N
+      ПРОЙДЕНА!» с медальоном главы и наградой +3 подсказки в запас (один раз за главу, в том числе задним числом за уже
+      пройденные; после сброса прогресса повторно не даётся — окно без награды).
+    - Альбом (круглая кнопка с медалью в меню под лидерами; красная точка — есть новое): медальоны 10 глав (пройденные —
+      с короной, текущая — «k/длина», остальные закрыты; щелчок — название главы) и 6 достижений с прогрессом: 100 и 500
+      уровней, 50 и 250 уровней на три звезды, 7 и 30 задач дня подряд (считаются по уже сохранённому прогрессу).
+- [сессия 63, шаг 4] (~10:15 МСК) Просьба пользователя: в 1.0 скрыть и 22.4 — особые узлы (короны) на каждом 10-м
+  уровне и прогресс главы. В POD: features.js + CROWNS, CHAPTER_PROGRESS = false. chapters.js — has_crown() при
+  выключенных коронах false (карта не рисует корон, нет золотого залпа на победе). map_path.js — CHAPTER_GAP по флагу
+  (130 с коронами, 120 без, как до сессии 61; MapPath.CHAPTER_GAP — getter), rise() без CROWN_GAP. menu.js — subtitle
+  «УРОВНЕЙ» пустой без CHAPTER_PROGRESS (PillButton прячет вторую строку). Тесты: map, map_crown, menu — включают флаги
+  у себя; game — CROWNS на время блока короны; features_v1 — +7 проверок (28; при флагах true — 20 FAIL). 41/41.
+  Сборки dist / dist_dbg, smoke OK, pay_e2e 49/49; снимки меню и карты (ru, телефон) — корон нет, «УРОВНИ» одной
+  строкой. CHANGELOG — из 1.0.0 убраны короны и прогресс главы (для 1.1.0: «На карте у каждого 10-го уровня — корона
+  (это уровни сложнее соседних), победа на нём — с золотым залпом конфетти; под «УРОВНЯМИ» в меню — прогресс главы
+  («ГЛАВА 1 · 12/60»).»). PLAN (22.4b снят, 22.5b, 22.3c расширен), HANDOFF. Архивы release/..._v1_0.zip и
+  ..._v1_0_debug.zip, патч patches/v1_0_hide_album_crowns_vs_github_24e8530_2026-12-29.patch; промежуточные архив
+  ..._v1_no_album.zip и патч v1_hide_album_... шага 3 удалены (заменены).
+
+=== СЕССИЯ 64 (29.12.2026, ~10:55 МСК): сборка для Playgama через Playgama Bridge (решение пользователя) ===
+План: Poki — нет (там только эксклюзив). Яндекс-сборку не трогать (она на модерации). Вторая сборка: build.mjs
+--platform bridge — вместо ysdk_glue.js связка на Playgama Bridge 2.5.3 (vendor/playgama-bridge-2.5.3.tgz, файл
+playgama-bridge.js кладётся в архив, без CDN), playgama-bridge-config.json рядом с index.html, без sdk.js Яндекса и
+без Метрики. Требования Playgama (wiki.playgama.com, game-requirements): сохранения только через bridge.storage,
+язык из platform.language (англ. по умолчанию), пауза/звук платформы, game_ready, без своих таймеров рекламы, награда
+за рекламу «продолжить» — раз за попытку (2.2.4), без Esc (1.5.2), скрывать магазин/лидеров/вход/оценку, если
+площадка не умеет. Поддельный Bridge для тестов, тест связки, smoke в Chromium, архив, патч.
+- [сессия 64, шаг 0] (~11:40 МСК, «продолжи» ×2: прежние попытки оборвались до правок кода) Изучено: связка Яндекса —
+  один файл ysdk_glue.js (window.GodotYSDK: init/poll/… и очередь событий), YSDK его опрашивает; Storage — localStorage
+  (save.cfg, settings.cfg, attempts.cfg; attempts пишется на каждый ход). Bridge 2.5.3 (vendor): сам показывает свой
+  экран загрузки до setGameLoadingProgress(100); storage.get(keys, tryParseJson) / set(keys, values), сам копит и
+  сбрасывает раз в 5 с и при скрытии вкладки; межстраничная до minimumDelay — состояние failed (если уже было failed —
+  события нет). Решения: сборка build.mjs --platform bridge (define __PLATFORM__), src/core/platform.js; связка
+  src/autoload/bridge_glue.js с тем же интерфейсом GodotYSDK; Storage на bridge.storage (кэш + отложенная запись);
+  index.html для Bridge генерирует build.mjs (Bridge — первый скрипт, без sdk.js/Метрики/preload, старт игры после
+  bridge.initialize, title «Blocks by Numbers», lang en).
+- [сессия 64, шаг 1] (~11:55 МСК, пользователь торопит — доделать за один заход) Код связки уже в POD (шаг 0): bridge_glue.js,
+  core/platform.js, Storage на bridge.storage, env.js (язык), input.js (Esc), ysdk.js (caps, revive_max, без таймеров),
+  game.js (одно продолжение), menu.js (лидеры по caps). Дальше в этом шаге: build.mjs --platform bridge (index.html,
+  playgama-bridge.js, конфиг), smoke и тесты на поддельном Bridge, проверка с настоящим Bridge в Chromium, архивы, патч.
